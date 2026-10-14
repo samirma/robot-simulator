@@ -89,8 +89,7 @@ def test_arm_on_the_worktop_at_the_survey_spot_and_repeatable():
     assert np.array_equal(a.xyz[:2], first.xy) and a.yaw == first.yaw
     assert a.surface_z == 0.75 and abs(a.xyz[2] - 0.75) < 0.003
     assert a.at_scene_objects and a.staging is None
-    assert sorted(w.scene_staging.poses()) == sorted(["apple", "plate", "bowl", "mug", "banana",
-                                                      "lemon"])
+    assert sorted(w.scene_staging.poses()) == sorted(worktop_objects.OBJECTS)
 
 
 def robot_frame_to_world(spot, shape, p):
@@ -399,6 +398,95 @@ def test_the_worktop_searches_are_bounded():
     assert w3.robots == {}
 
 
+def test_the_floor_and_mobile_worktop_searches_are_bounded(monkeypatch):
+    """Spec §2.3: the floor search, and a mobile robot's search on the worktop, try the free
+    spots by their clearance, most first, only the first 400; at each spot the 8 of its 16
+    headings (multiples of 22.5 deg) facing the longest run of open surface; and they end
+    at the 6th spot and heading on the floor (the 40th on the worktop) that is supported,
+    has its travel and is camera-clear but where the robot fails, refusing the spawn."""
+    import collections
+
+    assert placement.MAX_SPOTS == 400 and placement.MAX_TRIALS == 6
+    assert placement.HEADINGS == 16 and placement.HEADINGS_TRIED == 8
+    assert placement.MAX_WORKTOP_TRIALS == 40
+    w, s = make_world(scene_xml(WORKTOP))
+    tried, compiles = [], []
+    sees = {"hit": False}
+    real_camera = placement._camera_rays
+
+    def camera(ctx, xyz, yaw, z, support):
+        tried.append((tuple(np.round(xyz[:2], 6)), yaw))
+        return [("camera", "a wall", 0.1)] if sees["hit"] else real_camera(ctx, xyz, yaw, z,
+                                                                              support)
+
+    monkeypatch.setattr(placement, "_camera_rays", camera)
+    monkeypatch.setattr(placement, "_penetrations",
+                        lambda *a, **k: compiles.append(a[3]) or ["the scene"])
+    with pytest.raises(placement.Refused):
+        place(w, s, "myagv", "floor")
+    assert len(compiles) == placement.MAX_TRIALS
+    per_spot = collections.Counter(xy for xy, _ in tried)
+    assert max(per_spot.values()) <= placement.HEADINGS_TRIED
+    step = math.pi / 8
+    assert all(abs(yaw / step - round(yaw / step)) < 1e-9 for _, yaw in tried)
+    compiles.clear()
+    with pytest.raises(placement.Refused):
+        place(w, s, "myagv", "worktop")
+    assert len(compiles) == placement.MAX_WORKTOP_TRIALS
+    # with no spot camera-clear nothing is compiled, and only the first 400 spots are tried
+    tried.clear()
+    compiles.clear()
+    sees["hit"] = True
+    with pytest.raises(placement.Refused, match="camera clearance"):
+        place(w, s, "myagv", "floor")
+    assert compiles == [] and len({xy for xy, _ in tried}) == placement.MAX_SPOTS
+
+
+#: fixed posts over the whole table, 0.1 m apart: one stands inside every footprint
+POSTS = "".join(f'<geom name="post_{i}_{j}" type="box" size="0.01 0.01 0.03" '
+                f'pos="{1.5 + x:.2f} {y:.2f} 0.78"/>'
+                for i, x in enumerate(np.arange(-0.55, 0.56, 0.1))
+                for j, y in enumerate(np.arange(-0.35, 0.36, 0.1)))
+
+
+def test_spots_failing_before_a_trial_compile_count_toward_the_bound(monkeypatch):
+    """Spec §2.3: the mobile robot's worktop search ends at the 40th spot and heading that
+    is supported and camera-clear but where the robot fails the requirements -- here a post
+    stands inside every footprint, a failure found before any trial compile, so the refusal
+    comes after the 40th such spot with nothing compiled. On the floor a footprint with
+    something inside it has no travel either, so it never counts there."""
+    w, s = make_world(scene_xml(WORKTOP + POSTS))
+    assert s.worktop is not None
+    clear, compiles = [], []
+    monkeypatch.setattr(placement, "_camera_rays",
+                        lambda ctx, xyz, yaw, z, support: clear.append((xyz, yaw)) or [])
+    monkeypatch.setattr(placement, "_penetrations",
+                        lambda *a, **k: compiles.append(a[3]) or ["the scene"])
+    with pytest.raises(placement.Refused, match="no clear spot on the worktop for myagv "
+                                                ".*interpenetration: .*obstacle inside the footprint"):
+        place(w, s, "myagv", "worktop")
+    assert compiles == [] and len(clear) == placement.MAX_WORKTOP_TRIALS
+    # the same with every footprint clear: the bound counts the trial compiles
+    w2, s2 = make_world(scene_xml(WORKTOP))
+    clear.clear()
+    with pytest.raises(placement.Refused):
+        place(w2, s2, "myagv", "worktop")
+    assert len(compiles) == len(clear) == placement.MAX_WORKTOP_TRIALS
+    # on a floor with a post inside every footprint, none has its travel: nothing counts,
+    # nothing is compiled, no camera is cast
+    floor = '<geom name="floor" type="plane" size="1 1 .1"/>'
+    grid = "".join(f'<geom name="fpost_{i}_{j}" type="box" size="0.01 0.01 0.03" '
+                   f'pos="{x:.2f} {y:.2f} 0.03"/>'
+                   for i, x in enumerate(np.arange(-0.95, 0.96, 0.1))
+                   for j, y in enumerate(np.arange(-0.95, 0.96, 0.1)))
+    w3, s3 = make_world(scene_xml(grid, floor=floor))
+    clear.clear()
+    compiles.clear()
+    with pytest.raises(placement.Refused, match="no floor placement of myagv"):
+        place(w3, s3, "myagv", "floor")
+    assert compiles == [] and clear == []
+
+
 def test_mobile_robot_on_a_worktop_too_small_for_its_travel_is_placed():
     """No travel requirement on the worktop (spec §2.3): the robot
     stands on a top too small to drive on, supported and clear; on the floor it is held to
@@ -529,10 +617,11 @@ def test_camera_clearance_counts_only_furniture_walls_and_earlier_robots():
     assert hits(small) == []
     assert hits(stool) and {h[1] for h in hits(stool)} == {"stool_seat"}
     assert {h[1] for h in hits(cupboard)} == {"cupboard"}
-    # the six worktop objects, staged on a low table right in front of the camera
-    table = '<body name="table"><geom type="box" size="0.6 0.4 0.03" pos="1.0 0 0.12"/></body>'
+    # the six worktop objects, staged on a low table right in front of the camera (its top
+    # below the lens, so the camera sees them)
+    table = '<body name="table"><geom type="box" size="0.6 0.4 0.03" pos="1.0 0 0.03"/></body>'
     w, s = make_world(scene_xml(table))
-    st = worktop_objects.Staging(*worktop_objects.frame_of(np.array([0.55, 0.0]), 0.15, 0.0))
+    st = worktop_objects.Staging(*worktop_objects.frame_of(np.array([0.55, 0.0]), 0.06, 0.0))
     w.stage_scene(st)
     ctx = placement.Context(w, s, rm, shape, True)
     ctx_all = placement.Context(w, s, rm, shape, True)

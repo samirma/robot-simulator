@@ -20,10 +20,14 @@
     return null;
   }
   let INFRA = null;
-  function isInfra(name, kind) {
+  // ROS infrastructure on a `dialect` graph (dialect.is_infrastructure): each node's client-library services are the
+  // dialect's (a ROS 1 node's `.../set_parameters` is a dynamic_reconfigure server, part of its vendor interface); with
+  // no dialect known yet only what is infrastructure on both dialects counts.
+  function isInfra(name, kind, dialect) {
     if (INFRA.topics.includes(name) || INFRA.prefixes.some((p) => name.startsWith(p))) return true;
     if (INFRA.nodes.includes(name)) return true;
-    if (kind === "service" && INFRA.node_service_suffixes.some((s) => name.endsWith(s))) return true;
+    const suffixes = INFRA.node_service_suffixes[dialect] || [];
+    if (kind === "service" && suffixes.some((s) => name.endsWith(s))) return true;
     return false;
   }
   function ros1ActionTopics(name, type) {
@@ -169,10 +173,13 @@
       try { const v = await conn.call("/rosapi/get_ros_version"); dialect = Number(v.version) === 2 ? "ros2" : "ros1"; } catch (e) {}
     }
     const services = {};
-    await Promise.all(services_list.filter((s) => !isInfra(s, "service")).map(async (s) => {
+    await Promise.all(services_list.filter((s) => !isInfra(s, "service", dialect)).map(async (s) => {
       try { services[s] = String((await conn.call("/rosapi/service_type", { service: s })).type || ""); } catch (e) { services[s] = ""; }
     }));
-    if (!dialect) for (const t of Object.values(services)) dialect = typeDialect(t) || dialect;
+    if (!dialect) {
+      for (const t of Object.values(services)) dialect = typeDialect(t) || dialect;
+      for (const s of Object.keys(services)) if (isInfra(s, "service", dialect)) delete services[s];
+    }
     const actions = {}; const parts = new Set();
     if (dialect === "ros1") {
       for (const [n, t] of Object.entries(topics)) {
@@ -232,7 +239,7 @@
     const nsp = ns ? "/" + ns.replace(/^\/+|\/+$/g, "") + "/" : null;
     for (const [kind, table] of [["topic", g.topics], ["service", g.services], ["action", g.actions]]) {
       for (const n of Object.keys(table)) {
-        if (claimed.has(n) || isInfra(n, kind)) continue;
+        if (claimed.has(n) || isInfra(n, kind, g.dialect || p.dialect)) continue;
         if (g.parts.has(n) && [...claimed].some((a) => n.startsWith(a + "/"))) continue;
         if (owned.some((o) => n.startsWith(o)) || (nsp && n.startsWith(nsp))) v.unexpected.push(`${kind} ${n}`);
       }
@@ -519,11 +526,11 @@
       h("span", { class: "depth-end", "data-testid": "depth-far", text: m(depth.range[1]) }),
       h("span", { class: "depth-note", text: "near to far · black = no depth" }));
   }
-  // An infrared camera's note: how its grey levels are drawn.
+  // An infrared camera's note: how its grey levels are drawn (console spec §2.3), a flat frame all black.
   function irLegend() {
     return h("div", { class: "depth-legend ir-legend", "data-testid": "ir-legend" },
       h("span", { class: "ir-bar", "aria-hidden": "true" }),
-      h("span", { class: "depth-note", text: "infrared · each frame stretched from its darkest (black) to its brightest (white) value" }));
+      h("span", { class: "depth-note", text: "infrared · each frame stretched from its darkest (black) to its brightest (white) value; a flat frame (one value) is all black" }));
   }
   // Console policy (camera.py): rosbridge throttle_rate of a stream not tied to a target, and of a
   // profile camera that records no max_rate_hz.
@@ -767,6 +774,7 @@
   // its lags span 0.8 DOMAIN_SPAN_S and show no steady offset (a steady offset is not a backlog); R2 a
   // time answer took > CONGESTED_RTT_S (within the last CONGESTED_WINDOW_S); R3 a time question unanswered for
   // CLOCK_ANSWER_MS, now or given up within the last CLOCK_ANSWER_MS, while frames arrived within the last second.
+  // The warning names the rule that fired, with its numbers, worded as camera.CameraSet.congestion words it.
   function congestion(nowS) {
     const c = S.clock;
     if (!c || S.camPause || S.lost) return "";
@@ -774,13 +782,15 @@
     for (const x of S.streams) {
       if (x.sid && x.state === "lagging" && rtt != null && rtt >= DOMAIN_RTT_S
           && lagSpan(x) >= DOMAIN_SPAN_S * 0.8 && domainOffset(x) == null)
-        return `frames on ${x.topic} arrive late while the robot's time answer took ${rtt.toFixed(2)} s (at least ${DOMAIN_RTT_S} s): ${x.detail || "lagging"}`;
+        return `R1: frames on ${x.topic} arrive late while the robot's time answer took ${rtt.toFixed(2)} s (at least ${DOMAIN_RTT_S} s), `
+          + `their lags spanning ${lagSpan(x).toFixed(1)} s (over ${+(DOMAIN_SPAN_S * 0.8).toFixed(2)} s) with no steady offset: ${x.detail || "lagging"}`;
     }
-    if (rtt != null && rtt > CONGESTED_RTT_S && nowS - c.lastRttAt <= CONGESTED_WINDOW_S) return `the robot's time answer took ${rtt.toFixed(1)} s`;
+    if (rtt != null && rtt > CONGESTED_RTT_S && nowS - c.lastRttAt <= CONGESTED_WINDOW_S)
+      return `R2: the robot's time answer took ${rtt.toFixed(1)} s (over ${CONGESTED_RTT_S} s, answered within the last ${CONGESTED_WINDOW_S} s): the link is backing up`;
     const arriving = S.streams.some((x) => x.sid && x.arrivedAt != null && nowS - x.arrivedAt < 1);   // shown yet or not
     const unanswered = c.sentAt != null && nowS - c.sentAt > CLOCK_ANSWER_MS / 1000;
     const gaveUp = c.lastTimeout != null && nowS - c.lastTimeout <= CLOCK_ANSWER_MS / 1000;
-    if (arriving && (unanswered || gaveUp)) return `the robot's time answer is over ${CLOCK_ANSWER_MS / 1000} s late while frames keep arriving`;
+    if (arriving && (unanswered || gaveUp)) return `R3: the robot's time answer is over ${CLOCK_ANSWER_MS / 1000} s late while frames keep arriving (the last within 1 s)`;
     return "";
   }
 
@@ -1166,20 +1176,21 @@
   }
   // Top-down: the scan frame's x (forward) up, y (left) to the left, rings at quarters of the radius. The radius
   // is robust to a few far returns: the 90th percentile of the in-range returns, made "nice", times the user's
-  // zoom (Zoom in/out halves/doubles it, Auto resets); returns beyond it are drawn on the rim, hollow.
+  // zoom (Zoom in/out halves/doubles it, Auto resets); returns beyond it are drawn on the rim, hollow. With no
+  // return beyond 0 m in range, nothing sets a radius: the rings then span a fixed 0.5 m.
   function drawScan(plot, m) {
     plot.msg = m;
     const pts = scanPoints(m), c = plot.canvas, g = c.getContext("2d"), W = c.width, H = c.height;
     const css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
-    const cx = W / 2, cy = H / 2;
+    const cx = W / 2, cy = H / 2, len = (x) => +x.toPrecision(3);
     const sorted = pts.map((p) => p[2]).sort((a, b) => a - b);
     const p90 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(0.9 * (sorted.length - 1)))] : 0;
-    const auto = niceRadius(Math.max(p90, 0.5)), R = auto * plot.zoom, k = (Math.min(W, H) / 2 - 14) / R;
+    const auto = p90 > 0 ? niceRadius(p90) : 0.5, R = auto * plot.zoom, k = (Math.min(W, H) / 2 - 14) / R;
     g.clearRect(0, 0, W, H);
     g.strokeStyle = col("--border"); g.fillStyle = col("--faint"); g.lineWidth = 1; g.font = "11px system-ui, sans-serif";
     for (let q = 1; q <= 4; q++) {
       g.beginPath(); g.arc(cx, cy, (R * q / 4) * k, 0, 2 * Math.PI); g.stroke();
-      g.fillText(`${+(R * q / 4).toFixed(2)} m`, cx + 3, cy - (R * q / 4) * k + 12);
+      g.fillText(`${len(R * q / 4)} m`, cx + 3, cy - (R * q / 4) * k + 12);
     }
     g.beginPath(); g.moveTo(cx, 6); g.lineTo(cx, H - 6); g.moveTo(6, cy); g.lineTo(W - 6, cy); g.stroke();
     let beyond = 0;
@@ -1196,8 +1207,8 @@
     plot.el.dataset.radius = String(+R.toPrecision(6));
     plot.el.dataset.beyond = String(beyond);
     plot.el.dataset.nearest = near ? String(near[2]) : "";
-    plot.text.textContent = `${pts.length} of ${(m.ranges || []).length} returns in range · rings every ${+(R / 4).toFixed(2)} m`
-      + (beyond ? ` · ${beyond} beyond ${+R.toFixed(2)} m shown on the rim` : "") + " · forward is up"
+    plot.text.textContent = `${pts.length} of ${(m.ranges || []).length} returns in range · rings every ${len(R / 4)} m`
+      + (beyond ? ` · ${beyond} beyond ${len(R)} m shown on the rim` : "") + " · forward is up"
       + (near ? ` · nearest ${near[2].toFixed(2)} m at ${fixed(near[3] * 180 / Math.PI, 0)}°` : "");
   }
 
@@ -1290,8 +1301,14 @@
     }
     return Object.keys(map).length ? { topic: t.wire(fb.name), type: fb.type, map, conv: {}, measured: true } : null;
   }
+  // The page subscribes to nothing but the target's cameras and its profile's sensors (console spec §2.2): reported
+  // joint positions are read from a sensor topic of the profile, or not at all.
+  function isSensorTopic(topic) {
+    const t = S.target;
+    return !!t && (t.profile.sensors || []).some((sd) => t.wire(sd.topic) === topic);
+  }
   function subscribeFeedback(topic, type) {
-    if (S.feedback.has(topic)) return;
+    if (S.feedback.has(topic) || !isSensorTopic(topic)) return;
     const f = { topic, last: null, pos: new Map(), sid: null };
     S.feedback.set(topic, f);
     try {
@@ -1491,6 +1508,11 @@
   const STREAM_MS = { publish: 100, action: 200 };
   const GOAL_ACK_MS = 1000;     // the next goal waits for the previous one to show life, at most this long
   const GOAL_CONNS_MAX = 3;     // per control: open goal connections (the latest goal and superseded ones)
+  // A goal's connection reads the action's goal status before it sends the goal, waiting this long at most for the
+  // status the server last published (the topic is transient local): the goals listed there are not this goal.
+  const STATUS_WAIT_MS = 250;
+  // action_msgs/GoalStatus: a goal listed as accepted or executing is acknowledged; from succeeded on it has ended.
+  const GOAL_ACCEPTED = 1, GOAL_EXECUTING = 2, GOAL_SUCCEEDED = 4;
   function randomId() { return "rc-" + Math.random().toString(16).slice(2) + Date.now().toString(16); }
 
   // "click": one send per click (services, controls without numeric fields, choice buttons);
@@ -1536,10 +1558,11 @@
     if (cs.serial && cs.goal && cs.goal.acked && !cs.goal.done) setStatus(cs.ctrl.id, "running", heldText(cs.ctrl));
     else if (!cs.status || cs.status.phase !== "sending") setStatus(cs.ctrl.id, "sending", "the new value goes out as the rate limit allows…");
   }
-  // The latest goal holds the next one back: for at most GOAL_ACK_MS until the action server
-  // acknowledges it (feedback or result) and, for a serial control, once acknowledged, until its
-  // result. A goal that is still unacknowledged after GOAL_ACK_MS holds nothing back (rosbridge
-  // before 2.5 never answers a goal the server rejected).
+  // The latest goal holds the next one back (console spec §2.2): for at most GOAL_ACK_MS until the
+  // action server acknowledges it (its first feedback, its result, or its goal status listing it as
+  // accepted or executing) and, for a serial control, once acknowledged, until its result, however
+  // long it runs. A goal that is still unacknowledged after GOAL_ACK_MS holds nothing back (rosbridge
+  // before 2.5 never answers a goal the server rejected, and a rejected goal is never listed).
   function goalHolds(cs) {
     const g = cs.goal;
     if (!g || g.done) return false;
@@ -1592,12 +1615,18 @@
   }
 
   // ROS 2: stock rosbridge (Humble, Jazzy) handles one client's send_action_goal to completion
-  // before that client's next op, so each goal gets its own connection. Its result or feedback
-  // acknowledges it; once the latest goal is acknowledged the superseded goals' connections
-  // close (closing one cancels nothing on stock rosbridge), and a goal's connection closes after
-  // its result. At most GOAL_CONNS_MAX are open, counting the new goal's and those of retired
-  // goals whose sockets are still closing (cs.closing): the oldest superseded goals close at
-  // once, and the new goal's connection opens only once enough of the others have closed.
+  // before that client's next op, so each goal gets its own connection. Its result, its feedback
+  // or the action's goal status listing it as accepted or executing acknowledges it; once the
+  // latest goal is acknowledged the superseded goals' connections close (closing one cancels
+  // nothing on stock rosbridge), and a goal's connection closes after its result. At most
+  // GOAL_CONNS_MAX are open, counting the new goal's and those of retired goals whose sockets are
+  // still closing (cs.closing): the oldest superseded goals close at once, and the new goal's
+  // connection opens only once enough of the others have closed.
+  //
+  // The goal status (<action>/_action/status, action_msgs/GoalStatusArray, which the server
+  // publishes whenever a goal's status changes and keeps for a late subscriber) is read on the
+  // goal's own connection while it is open: it belongs to this goal's action transport, not to the
+  // page's subscriptions. rosbridge does not say which goal id is this goal; goalStatus() tells.
   async function sendGoal2(cs, conn, name, payload) {
     const c = cs.ctrl;
     const oldest = cs.goals.slice(0, Math.max(0, cs.goals.length - (GOAL_CONNS_MAX - 1)));
@@ -1606,19 +1635,29 @@
     if (!liveOk(cs) || S.conn !== conn) return;
     const gc = new RosConn(conn.url); await gc.connect(5000);
     if (!liveOk(cs) || S.conn !== conn) { gc.close(); return; }
-    const g = { conn: gc, id: randomId(), key: JSON.stringify(payload), sentAt: Date.now(), acked: false, done: false };
-    cs.goal = g; cs.goals.push(g);
+    const g = { conn: gc, id: randomId(), key: JSON.stringify(payload), sentAt: Date.now(), acked: false, done: false,
+      sent: false, before: new Set(), uuid: null, endTimer: null };
+    cs.goals.push(g);                      // retired with the others on a target change, before it is sent too
     const ack = () => {
       if (g.acked) return;
       g.acked = true;
       if (cs.goal === g) {
         if (!g.done) setStatus(c.id, "running", cs.th.pending && cs.serial ? heldText(c) : "goal running (acknowledged by the action server)");
-        for (const o of [...cs.goals]) if (o !== g) retireGoal(cs, o);
+        for (const o of [...cs.goals]) if (o !== g && o.sent) retireGoal(cs, o);
       }
     };
-    gc.handlers.set("action_feedback:" + g.id, () => { if (!g.acked) { ack(); pump(cs); } });
+    let listed = null;
+    const firstStatus = new Promise((ok) => { listed = ok; });
+    gc.subscribe(name + "/_action/status", "action_msgs/msg/GoalStatusArray", (m) => { goalStatus(cs, g, m, ack); listed(); });
+    await Promise.race([firstStatus, new Promise((ok) => setTimeout(ok, STATUS_WAIT_MS))]);
+    if (!liveOk(cs) || S.conn !== conn || cs.dead) { retireGoal(cs, g, true); return; }
+    if (gc.closed) { retireGoal(cs, g, true); throw new Error("goal connection lost"); }
+    cs.goal = g; g.sentAt = cs.th.last = Date.now(); g.sent = true;      // the pacing counts from the goal's send
+    const [off] = clockOffset(S.clock);
+    g.sentRobot = off ? monoS() + off[0] : null;       // the robot's clock read at least this when the goal was sent
+    gc.handlers.set("action_feedback:" + g.id, () => { g.confirmed = true; if (!g.acked) { ack(); pump(cs); } });
     gc.handlers.set("action_result:" + g.id, (m) => {
-      g.done = true; ack();
+      g.done = true; g.confirmed = true; ack();
       if (cs.goal === g) showResult(cs, m);
       retireGoal(cs, g);
       pump(cs);                           // a value held for a serial control goes out now
@@ -1630,6 +1669,41 @@
     gc.send({ op: "send_action_goal", id: g.id, action: name, action_type: c.type, args: payload, feedback: true });
     setStatus(c.id, "sending", "goal sent, waiting for the action server…");
     setTimeout(() => pump(cs), GOAL_ACK_MS + 10);
+  }
+  // The action's goal status as goal `g`'s connection reads it (see sendGoal2): before the goal is sent, the goals
+  // it lists are not this goal; afterwards the newest goal it lists as accepted or executing that no earlier goal of
+  // the control took, and that the server did not accept before this goal was sent (its stamp is the server's
+  // acceptance time; with a clock reference, a stamp earlier than the robot's clock at the send is an earlier
+  // goal's), is this goal, which acknowledges it (`ack`). Should that goal end in the status while this goal's own
+  // feedback and result never came, it was another client's goal: GOAL_ACK_MS later this goal counts as never
+  // acknowledged again.
+  const STAMP_TOLERANCE_S = 0.1;
+  const uuidKey = (u) => (Array.isArray(u) ? u.join(",") : String(u));
+  function goalStatus(cs, g, m, ack) {
+    const list = ((m && m.status_list) || []).map((x) => {
+      const info = (x && x.goal_info) || {};
+      return { key: uuidKey(info.goal_id && info.goal_id.uuid), status: x && x.status, stamp: timeS(info.stamp) || 0 };
+    });
+    if (!g.sent) { for (const x of list) g.before.add(x.key); return; }
+    if (g.done) return;
+    if (g.uuid == null) {
+      const fresh = list.filter((x) => (x.status === GOAL_ACCEPTED || x.status === GOAL_EXECUTING)
+        && !g.before.has(x.key) && !cs.claimed.has(x.key)
+        && !(g.sentRobot != null && x.stamp && x.stamp < g.sentRobot - STAMP_TOLERANCE_S));
+      if (!fresh.length) return;
+      g.uuid = fresh.reduce((a, x) => (x.stamp >= a.stamp ? x : a)).key;
+      cs.claimed.add(g.uuid);
+      if (!g.acked) { ack(); pump(cs); }
+      return;
+    }
+    const mine = list.find((x) => x.key === g.uuid);
+    if (!mine || mine.status < GOAL_SUCCEEDED || g.endTimer) return;
+    g.endTimer = setTimeout(() => {
+      if (g.done || g.confirmed || cs.goal !== g) return;
+      g.acked = false;
+      setStatus(cs.ctrl.id, "sending", "goal sent; the action server has not acknowledged it");
+      pump(cs);
+    }, GOAL_ACK_MS);
   }
   // A goal's result. GoalStatus: 4 succeeded, 5 canceled, 6 aborted (2 canceling); anything but
   // success did not reach the target. rosbridge answers a goal it could not run with result false
@@ -1871,7 +1945,7 @@
     const cs = { ctrl: c, div, inputs: {}, fields: {}, available: !reason, status: null, afterBuild: [], fb: reason ? null : feedbackFor(c, t),
       reads, polled: reads.filter((x) => x.r.poll_s), group: row ? c.group : null,
       mode: sendMode(c), serial: isSerial(c), th: { pending: false, held: false, timer: null, busy: false, last: 0 },
-      goal: null, goals: [], closing: new Set(), sent: 0, dead: false };
+      goal: null, goals: [], closing: new Set(), claimed: new Set(), sent: 0, dead: false };
     if (!row) {
       div.append(h("div", { class: "ctl-head" },
         h("div", {}, h("h3", { text: c.label }), h("div", { class: "ctl-kind", text: kindText(c) }))));
@@ -1986,7 +2060,9 @@
     const ok = (id) => { const c = p.controls.find((x) => x.id === id); return c && c.fields.some((f) => f.name === "position" && !f.choices && f.min != null && f.max != null); };
     return ok("head_pan") && ok("head_tilt") ? { pan: "head_pan", tilt: "head_tilt" } : null;
   }
-  function buildPadGroup(pair, inGroup) {
+  // `dirs` is teleop's head direction contract (page_contract head_dirs: [positive key, negative
+  // key] per axis), so the pad turns the head the way the head keys and hold buttons do.
+  function buildPadGroup(pair, inGroup, dirs) {
     const wrap = h("div", { class: "head-group" });
     const pad = h("div", { class: "pad", tabindex: "0", role: "group",
       "aria-label": "Head pad: dragging or the arrow keys send the pan and tilt targets" });
@@ -2006,16 +2082,22 @@
       const fp = P.f, ft = T.f;
       const live = () => liveOk(PC) && liveOk(TC);
       g.sync = () => { pad.classList.toggle("disabled", !live()); pad.setAttribute("aria-disabled", String(!live())); pad.tabIndex = live() ? 0 : -1; };
-      // − pan = the robot's left (head_pan turns about the model's −Z axis, console spec §2.1),
-      // + tilt = up: the left edge is pan min, the top edge is tilt max.
-      const xOf = (v) => (v - fp.min) / (fp.max - fp.min), yOf = (v) => (ft.max - v) / (ft.max - ft.min);
+      // The left edge turns the head to the robot's left and the top edge tilts it up, in teleop's
+      // directions (the AiNex: + pan = left, + tilt = up; console spec §2.1). L (U) is the sign of
+      // the pan (tilt) that turns left (up): +1 unless the contract makes Left (Up) the negative key.
+      const sign = (axis, key) => (dirs && dirs[axis] && dirs[axis][1] === key ? -1 : 1);
+      const L = sign("pan", "left"), U = sign("tilt", "up");
+      // a value <-> its fraction of the way from the left (top) edge, that edge being max for sign +1
+      const frac = (f, s, v) => (s > 0 ? f.max - v : v - f.min) / (f.max - f.min);
+      const valAt = (f, s, x) => (s > 0 ? f.max - x * (f.max - f.min) : f.min + x * (f.max - f.min));
+      const xOf = (v) => frac(fp, L, v), yOf = (v) => frac(ft, U, v);
       const x0 = xOf(Math.min(fp.max, Math.max(fp.min, 0))) * 100, y0 = yOf(Math.min(ft.max, Math.max(ft.min, 0))) * 100;
       zx.style.left = `${x0}%`; zy.style.top = `${y0}%`;
       const lbl = (txt, css) => { const e = h("span", { class: "pad-lbl", text: txt }); Object.assign(e.style, css); pad.append(e); };
-      lbl(`← left ${exact(fp.min)}`, { left: "8px", top: `calc(${y0}% + 4px)` });
-      lbl(`right ${exact(fp.max)} →`, { right: "8px", top: `calc(${y0}% + 4px)` });
-      lbl(`↑ up ${exact(ft.max)}`, { top: "6px", left: `calc(${x0}% + 8px)` });
-      lbl(`↓ down ${exact(ft.min)}`, { bottom: "6px", left: `calc(${x0}% + 8px)` });
+      lbl(`← left ${exact(valAt(fp, L, 0))}`, { left: "8px", top: `calc(${y0}% + 4px)` });
+      lbl(`right ${exact(valAt(fp, L, 1))} →`, { right: "8px", top: `calc(${y0}% + 4px)` });
+      lbl(`↑ up ${exact(valAt(ft, U, 0))}`, { top: "6px", left: `calc(${x0}% + 8px)` });
+      lbl(`↓ down ${exact(valAt(ft, U, 1))}`, { bottom: "6px", left: `calc(${x0}% + 8px)` });
       const paint = () => {
         const pv = parseNum(P.num.value), tv = parseNum(T.num.value);
         const okP = Number.isFinite(pv) && pv >= fp.min && pv <= fp.max, okT = Number.isFinite(tv) && tv >= ft.min && tv <= ft.max;
@@ -2027,7 +2109,7 @@
       const setFrom = (ev) => {
         const r = pad.getBoundingClientRect();
         const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height));
-        setField(P, fp.min + x * (fp.max - fp.min)); setField(T, ft.max - y * (ft.max - ft.min));
+        setField(P, valAt(fp, L, x)); setField(T, valAt(ft, U, y));
         trigger(PC); trigger(TC);
       };
       let drag = false;
@@ -2037,7 +2119,7 @@
       pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end);
       pad.addEventListener("keydown", (e) => {
         const st = e.shiftKey ? 0.2 : 0.05;
-        const d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, st], ArrowDown: [0, -st] }[e.key];
+        const d = { ArrowLeft: [L * st, 0], ArrowRight: [-L * st, 0], ArrowUp: [0, U * st], ArrowDown: [0, -U * st] }[e.key];
         if (!d || !live()) return;
         e.preventDefault();
         const pv = parseNum(P.num.value) || 0, tv = parseNum(T.num.value) || 0;
@@ -2059,7 +2141,7 @@
     prepareReads(t, g);
     if (!t.profile.controls.length) root.append(h("p", { class: "empty", "data-testid": "no-controls", text: "This robot's profile lists no bounded page controls." }));
     const groups = new Map((t.profile.groups || []).map((x) => [x.id, x]));
-    const pair = padPair(t.profile);
+    const pair = padPair(t.profile), dirs = t.profile.teleop ? t.profile.teleop.head_dirs : null;
     let group = null, cur = null;
     for (const c of t.profile.controls) {
       const cs = buildControl(c, t, g);
@@ -2067,12 +2149,12 @@
       if (cs.group) {                                           // a row of its group's joint list
         if (!cur || cur.id !== cs.group) { cur = buildGroup(groups.get(cs.group)); S.groups.push(cur); root.append(cur.el); }
         cur.list.append(cs.div); cur.members.push(cs);
-        if (isPad && !group) { group = buildPadGroup(pair, true); cur.list.before(group.div); }
+        if (isPad && !group) { group = buildPadGroup(pair, true, dirs); cur.list.before(group.div); }
         continue;
       }
       cur = null;
       if (isPad) {
-        if (!group) { group = buildPadGroup(pair, false); root.append(group.div); }
+        if (!group) { group = buildPadGroup(pair, false, dirs); root.append(group.div); }
         group.div.append(cs.div);
       } else root.append(cs.div);
     }

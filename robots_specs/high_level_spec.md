@@ -33,7 +33,8 @@ command is recorded for every velocity-driven motion (driving, walking); every o
 motion ends on reaching its goal or end state. A topic published only on events or on demand
 is recorded as non-periodic and has no rate; every other topic records its rate. Record whether each command has a watchdog or timeout and its interval,
 established by measurement on the real robot running the authoritative boot, with the
-method and date of the measurement. Record the ROS distribution, hardware boot
+method and date of the measurement; until it is measured, derive it from the pinned sources
+and label it as derived from source, not measured. Record the ROS distribution, hardware boot
 configuration and pinned source revisions used to establish the interface. Do not
 invent a manufacturer ROS interface when none exists; identify an approved community
 interface explicitly. Describe the robot's real-hardware interface, separately

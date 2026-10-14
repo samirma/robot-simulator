@@ -217,8 +217,13 @@ def get_version() -> str:
 
 
 def _u16(x: float, lo: float, hi: float, bits: int = 16) -> int:
-    """motorbridge's encoding of a field in [lo, hi] (truncating, as its `as u16`)."""
-    x = min(max(float(x), lo), hi)
+    """motorbridge's encoding of a field in [lo, hi] (truncating, as its `as u16`). A NaN
+    encodes as raw 0, the bottom of the range: f32::clamp passes NaN through and NaN `as
+    u16` is 0 (protocol.rs L154-L158)."""
+    x = float(x)
+    if math.isnan(x):
+        return 0
+    x = min(max(x, lo), hi)
     full = (1 << bits) - 1
     if lo == 0.0:
         return int(x / hi * full)

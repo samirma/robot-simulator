@@ -91,7 +91,8 @@ endpoints and parameters (including `/client_count`, `/connected_clients` and
 parameters (`/rosdistro`, `/rosversion`, `/run_id`, `/roslaunch/*`), each node's
 client-library services (logger, parameter and type-description services) and the
 client-library parameters every ROS 2 node declares (`use_sim_time`,
-`start_type_description_service`) — is not part of it.
+`start_type_description_service`, and the QoS overrides of the node's own `/rosout` and
+`/parameter_events` publishers) — is not part of it.
 Infrastructure may appear on any wire, simulated or physical, but never alters or replaces a
 vendor-owned name or behavior.
 

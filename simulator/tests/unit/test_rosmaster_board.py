@@ -2,7 +2,9 @@
 the driver's `set_car_motion` as the recorded firmware path does
 (robots_specs/rosmaster_x3_plus/ros.yml, drive motion): vx and vy clamped to the speed
 limit, the recorded mecanum mixing, each wheel clamped at the rim -- and no IMU yaw-hold,
-which the firmware applies only to commands the driver never sends."""
+which the firmware applies only to commands the driver never sends; its servo commands
+as the library sends them (arm and gripper motions: run_time 0..2000 ms); and its
+magnetometer in the board's encoded microtesla (/mag/mag_raw)."""
 
 import importlib.util
 import math
@@ -66,3 +68,77 @@ def test_set_car_motion_is_the_recorded_mixing_with_no_yaw_hold(board):
     sent = [board.link.sent[j] for j in ("front_left_joint", "back_left_joint",
                                          "front_right_joint", "back_right_joint")]
     assert sent == pytest.approx(mixed(0.2, 0.0, 0.0), abs=1e-12)
+
+
+def test_set_car_motion_sends_whole_millimetres(board):
+    """The library sends int16(value * 1000) (ros.yml, drive command notes): a command under
+    1 mm/s is zero, and an all-zero command brakes -- the wheels stop."""
+    board.set_car_motion(0.2, 0.0, 0.0)
+    assert board.wheel_cmd == pytest.approx(mixed(0.2, 0.0, 0.0), abs=1e-12)
+    board.set_car_motion(0.0004, 0.0, 0.0)
+    assert board.wheel_cmd == [0.0] * 4
+    # truncated, not rounded: 0.2509 m/s is 250 mm/s, 0.0019 rad/s is 1 mrad/s
+    board.set_car_motion(0.2509, -0.1999, 0.0019)
+    assert board.wheel_cmd == pytest.approx(mixed(0.250, -0.199, 0.001), abs=1e-12)
+    # a value int16 cannot hold is never sent: the last command stands
+    board.set_car_motion(40.0, 0.0, 0.0)
+    assert board.wheel_cmd == pytest.approx(mixed(0.250, -0.199, 0.001), abs=1e-12)
+
+
+def test_servo_run_time_is_the_librarys(board, capsys):
+    """Rosmaster_Lib V3.3.9 (ros.yml, arm and gripper run_time 0..2000 ms, L814-L818): the
+    six-servo array clamps run_time to 0..2000 ms; the single-servo form clamps it to at most
+    2000 ms and refuses a negative one ('set uart servo input error', nothing sent)."""
+    def durations():
+        return [None if mv is None else mv[3] for mv in board.moves]
+
+    for sent, want in ((1000, 1.0), (5000, 2.0), (2000, 2.0), (-300, 0.0), (0, 0.0)):
+        board.set_uart_servo_angle_array([90, 120, 30, 45, 90, 146], sent)
+        assert durations() == [want] * 6, sent
+    board.moves = [None] * 6
+    board.set_uart_servo_angle(6, 146.0, 3000)
+    assert durations() == [None] * 5 + [2.0]
+    board.moves = [None] * 6
+    board.set_uart_servo_angle(6, 146.0, -1)
+    assert durations() == [None] * 6
+    assert "set uart servo input error" in capsys.readouterr().out
+    # a 5000 ms array runs over 2 s: half a second in, a quarter of the way
+    board.set_uart_servo_angle_array([90, 130, 90, 90, 90, 30], 5000)
+    start, target = board.moves[1][0], board.moves[1][1]
+    time.sleep(0.5)
+    with board.lock:
+        f = (board.servo_cmd[1] - start) / (target - start)
+    assert 0.2 < f < 0.35, f
+
+
+def test_servo_commands_the_library_ignores(board, capsys):
+    """An array with an angle out of its servo's range, or with fewer than six angles, a
+    single servo's out-of-range angle and an id outside 1-6 move nothing, each with the
+    library's message (none for the id)."""
+    for call, said in ((lambda: board.set_uart_servo_angle_array([90, 90, 190, 90, 90, 90], 500),
+                        "angle_s input error!"),
+                       (lambda: board.set_uart_servo_angle_array([90, 90, 90, 90, 90], 500),
+                        "---set_uart_servo_angle_array error!---"),
+                       (lambda: board.set_uart_servo_angle(3, 181.0, 500), "angle_3 set error!"),
+                       (lambda: board.set_uart_servo_angle(7, 90.0, 500), "")):
+        board.moves = [None] * 6
+        capsys.readouterr()
+        call()
+        assert board.moves == [None] * 6
+        assert capsys.readouterr().out.strip() == said
+
+
+def test_magnetometer_is_the_boards_encoded_microtesla(board):
+    """/mag/mag_raw as recorded (ros.yml /mag/mag_raw notes; import.md "Estimates"): the local
+    field, 22 uT north and 42 uT down, in imu_link, each component sent as the low 16 bits of
+    int(uT * 1000), truncated toward zero, and read back as that int16 times 1/1000 -- so a
+    component outside -32.768..32.767 uT wraps by 65.536 uT."""
+    # imu_link upside down (pitch pi, as base_imu mounts it), heading north: the 42 uT down
+    # along +z is published as 42 - 65.536 = -23.536
+    board.link.callback({"joints": {}, "imu": {"imu_link": {"quat": [0.0, 0.0, 1.0, 0.0]}}},
+                        None)
+    assert board.get_magnetometer_data() == pytest.approx((-22.0, 0.0, -23.536), abs=1e-9)
+    # level and turned 0.5 rad: 22 cos 0.5 = 19.3068.. and -22 sin 0.5 = -10.5473.. are
+    # truncated toward zero (not rounded, not floored); -42 wraps to +23.536
+    board.feed(0.5)
+    assert board.get_magnetometer_data() == pytest.approx((19.306, -10.547, 23.536), abs=1e-9)

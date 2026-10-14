@@ -9,7 +9,10 @@
 # uses, as published at 2026-10-02 22:30 UTC, the state the wire images were built and
 # checked against; signed by the Ubuntu archive key the base image holds; one URL serves
 # every architecture), never the live archives the base image points at. Robot layers built
-# on this image install from these same snapshots.
+# on this image install from these same snapshots, except that a robot whose own system image
+# ships older ROS releases installs its ROS packages from the one dated ROS snapshot that
+# image's packages are the builds of, its boot's stock packages at that image's releases (the
+# myAGV's and the ROSMASTER X3 PLUS's layers).
 FROM ros:noetic-ros-base@sha256:72b8bc59035dc0a5b8e07aae28c16caa84192971d72d207c72ed734fb1d5e97d
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive

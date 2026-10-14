@@ -6,12 +6,13 @@ expansion board `sim_libs/Rosmaster_Lib.py`), odometry_publisher (base_node) and
 yahboom_joy, built from the pinned yahboomcar_ws.zip; the stock robot_state_publisher,
 imu_filter_madgwick, robot_localization EKF, joy_node, web_video_server and the static
 transform publishers, remapped and parameterised as the launch files do. Simulated: the
-YDLIDAR 4ROS (/ydlidar_lidar_publisher), the Orbbec Astra Pro Plus (/camera/camera) and
-the arm's USB camera (/usb_cam).
+YDLIDAR 4ROS (/ydlidar_lidar_publisher, `Lidar4Ros`), the Orbbec Astra Pro Plus
+(/camera/camera) and the arm's USB camera (/usb_cam).
 """
 
 from __future__ import annotations
 
+import math
 import sys
 import threading
 import time
@@ -76,83 +77,27 @@ def plan(robot, iface, describe):
 class ArmCamera(UsbCam):
     """/usb_cam (usb_cam 0.3.7): the arm's wrist camera, the model camera `usb_cam` on
     mono_link, rgb8 640x480 at its 30 Hz loop, with camera_info_manager's uncalibrated
-    CameraInfo; start_capture / stop_capture and set_camera_info as usb_cam answers them.
-    The arm camera is taken to be the launch's /dev/video0: an ESTIMATE, as no source
-    establishes which device that is while the Astra is attached (ros.yml camera row).
+    CameraInfo; start_capture / stop_capture and set_camera_info as usb_cam answers them, and
+    the image_transport plugins the record serves (`UsbCam`). The arm camera is taken to be
+    the launch's /dev/video0: an ESTIMATE, as no source establishes which device that is while
+    the Astra is attached (ros.yml camera row).
 
-    usb_cam captures whether or not anyone listens; a frame nobody subscribes to reaches no
-    one, so the simulation renders this camera only while usb_cam captures and one of its
-    topics has a subscriber (rendering it continuously costs the simulation process about
-    80% of a CPU core at 640x480, measured, and pushes the timing checks over their bounds
-    on a shared host). Rendering starts on a subscriber's connection (rospy's
-    SubscribeListener) on a stream warmed at start. A new subscriber's first frame comes
-    later than from the real camera, which sends the next captured frame (at most one period,
-    33 ms): measured 36-48 ms (1.1-1.4 periods) when subscribing again within seconds, and up
-    to about 150 ms (4.4 periods) after a long idle.
-
-    Its CameraPublisher carries the image_transport plugins the record serves on
-    `<image>/<plugin>` (compressed, compressedDepth, theora), each with its stock
-    dynamic_reconfigure server in its namespace, its initial config the record's values, and
-    each encoding only while its own topic has a subscriber, as image_transport publishes:
-    compressed the frame as compressed_image_transport encodes it ("rgb8; jpeg compressed
-    bgr8", or png); compressedDepth nothing for an rgb8 frame but the plugin's ROS_ERROR on
-    /rosout (codec.cpp L390-L393); theora libtheora's packets as theora_image_transport makes
-    them (`_theora.TheoraPublisher`), its stream header to each new subscriber on connecting
-    (connectCallback)."""
+    usb_cam captures, and its CameraPublisher publishes, whether or not anyone subscribes
+    (the ros.yml row of /usb_cam/image_raw): the simulation renders this camera from the
+    start for as long as usb_cam captures, so a new subscriber's first frame is the next
+    captured one, at most one period (33 ms) away. stop_capture ends the rendering and
+    start_capture starts it again, in the order the calls come."""
 
     image_topic = "/usb_cam/image_raw"
-    CONFIGS = {"compressed": ("compressed_image_transport.cfg", "CompressedPublisherConfig"),
-               "compressedDepth": ("compressed_depth_image_transport.cfg",
-                                   "CompressedDepthPublisherConfig"),
-               "theora": ("theora_image_transport.cfg", "TheoraPublisherConfig")}
 
-    def __init__(self, node):
-        super().__init__(node)
-        base = self.cam["image_topic"]
-        rows = {t["name"]: t for t in common.served(node.iface.get("topics"))}
-        # the plugins the record serves on this camera, and their recorded initial config
-        self.plugins = {p: f"{base}/{p}" for p in self.CONFIGS if f"{base}/{p}" in rows}
-        self.config = {p: {r["name"].rsplit("/", 1)[1]: r["value"]
-                           for r in common.served(node.iface.get("parameters"))
-                           if r["name"].rpartition("/")[0] == t}
-                       for p, t in self.plugins.items()}
-        self.publishes = set(self.publishes) | set(self.plugins.values()) | {
-            f"{t}/{leaf}" for t in self.plugins.values()
-            for leaf in ("parameter_descriptions", "parameter_updates")}
-        self.serves = {f"{t}/set_parameters" for t in self.plugins.values()}
-        self.theora = None
-
-    def start(self):
-        import importlib
-
-        from dynamic_reconfigure.server import Server
-
-        self.servers = []
-        for plugin, topic in self.plugins.items():
-            module, name = self.CONFIGS[plugin]
-            cfg = importlib.import_module(f"{module}.{name}")   # the generated config module
-            self.servers.append(Server(cfg, self._configurer(plugin), namespace=topic))
-        if "theora" in self.plugins:
-            topic = self.plugins["theora"]
-            self.node.pub[topic].impl.add_subscriber_listener(_TheoraHeaders(self))
+    def _start_render(self):
         import queue
 
         self.sub = None
         self.link = self.node.link        # this node's link, kept: never a new one later
-        self.warmed = threading.Event()
-        self.frames = 0
         self.events = queue.Queue()
-        c = self.cam
-        self.listened = [t for t in (c["image_topic"], c.get("info_topic"),
-                                     *self.plugins.values()) if t]
-        for t in self.listened:
-            self.node.pub[t].impl.add_subscriber_listener(_Listener(self.events, t))
-        self.events.put(("warm", None))
+        self.events.put("capture")
         threading.Thread(target=self._events, daemon=True, name="usb_cam-render").start()
-
-    #: frames rendered to warm the stream at start: half a second, so that each of the
-    #: stream's render threads (two renders in flight) has built its GL context
-    WARM_FRAMES = 15
 
     def _render(self, on: bool):
         c = self.cam
@@ -165,16 +110,11 @@ class ArmCamera(UsbCam):
             self.link.unsubscribe(sub)
 
     def _events(self):
-        """Subscriber connections and capture changes, in order: rendered while usb_cam
-        captures and someone listens."""
+        """Capture changes, in order: rendered while usb_cam captures."""
         while True:
-            event, _topic = self.events.get()
+            self.events.get()
             try:
-                if event == "warm":
-                    self._render(True)
-                    self.warmed.wait(60.0)
-                listened = any(self.node.pub[t].get_num_connections() for t in self.listened)
-                self._render(self.capturing and listened)
+                self._render(self.capturing)
             except (Exception, SystemExit) as exc:   # SimLink exits when the simulation is gone
                 print(f"usb_cam: render stream change failed: {exc!r}", file=sys.stderr,
                       flush=True)
@@ -184,112 +124,70 @@ class ArmCamera(UsbCam):
     def on_service(self, name, req):
         res = super().on_service(name, req)
         if name.endswith("/stop_capture") or name.endswith("/start_capture"):
-            self.events.put(("capture", None))
+            self.events.put("capture")
         return res
 
-    def _configurer(self, plugin):
-        def configure(config, level):
-            self.config[plugin].update({k: config[k] for k in self.config[plugin] if k in config})
-            if plugin == "theora":
-                if self.theora is None:
-                    from robots._theora import TheoraPublisher
 
-                    self.theora = TheoraPublisher()
-                config = self.theora.configure(config)
-            return config
-        return configure
+class Lidar4Ros(YdLidar):
+    """/ydlidar_lidar_publisher: the YDLIDAR 4ROS through the YDLidar SDK's path for a TG-series
+    device with resolution_fixed, the scan geometry and timing the record derives from it
+    (ros.yml sensors.lidars[ydlidar_4ros] notes, /scan and /point_cloud rows), the device
+    taken to report the launch's sample_rate (kHz) and to settle at its frequency, as the
+    record's estimate has it.
 
-    def _frame(self, h, payload):
-        self.frames += 1
-        if self.frames >= self.WARM_FRAMES:
-            self.warmed.set()
-        super()._frame(h, payload)
-        if not self.capturing:
+    The SDK's fixed size is int(rate / (frequency - 0.1)), angle_increment 2 pi / (fixed size
+    - 1), and the driver sizes ranges int((angle_max - angle_min) / angle_increment + 1). A
+    revolution brings rate / frequency nodes, evenly spaced, and the driver puts each in cell
+    ceil((angle - angle_min) / angle_increment), none past the last cell; the cells no node
+    reaches report no return. The nodes' phase is in no source: here they lie at whole
+    multiples of their spacing from 0 rad (straight ahead), the simulation casting one ray
+    per node inside angle_min..angle_max. time_increment is 1 / rate and scan_time
+    (rate / frequency - 1) / rate; /point_cloud lists those nodes from angle_min on (the order
+    they arrive in is in no source either), the points with a return stamped
+    i * time_increment, i the node's index in that list."""
+
+    def __init__(self, node):
+        super().__init__(node)
+        me, r = node.name, self.row
+        rate = 1000.0 * float(common.param(node.iface, f"{me}/sample_rate"))
+        freq = float(common.param(node.iface, f"{me}/frequency"))
+        amin, amax = float(r["angle_min"]), float(r["angle_max"])
+        self.inc = 2.0 * math.pi / (int(rate / (freq - 0.1)) - 1)
+        self.n = int((amax - amin) / self.inc + 1)
+        per_rev = round(rate / freq)
+        self.time_increment, self.scan_time = 1.0 / rate, (per_rev - 1) / rate
+        step = 2.0 * math.pi / per_rev
+        self.nodes = step * np.arange(math.ceil(amin / step), math.floor(amax / step) + 1)
+        self.cells = np.ceil((self.nodes - amin) / self.inc).astype(int)
+
+    def _rays(self):
+        return float(self.nodes[0]), float(self.nodes[-1]), len(self.nodes)
+
+    def _scan(self, h, payload):
+        if not self.scanning:
             return
-        rgb = None
-        for plugin, topic in self.plugins.items():
-            if not self.node.pub[topic].get_num_connections():
-                continue
-            if rgb is None:
-                rgb = np.frombuffer(payload, np.uint8).reshape(h["height"], h["width"], 3)
-            if plugin == "compressed":
-                self.node.publish(topic, compressed_image(self.node.new(topic, stamp=h["stamp"]),
-                                                          self.cam, rgb, self.config[plugin]))
-            elif plugin == "compressedDepth":
-                import rospy
-
-                # codec.cpp L390-L393: no depth encoding, an error and nothing published
-                rospy.logerr("Compressed Depth Image Transport - Compression requires "
-                             "single-channel 32bit-floating point or 16bit raw depth images "
-                             f"(input format is: {self.cam['encoding']}).")
-            elif plugin == "theora":
-                self._publish_theora(topic, h, rgb)
-
-    def _publish_theora(self, topic, h, rgb):
-        header = self.node.new(self.cam["image_topic"], stamp=h["stamp"]).header
-        header.frame_id = self.cam["frame_id"]
-        for p in self.theora.encode(header, rgb):
-            self.node.publish(topic, self._packet_msg(topic, p))
-
-    def _packet_msg(self, topic, p):
-        msg = self.node.new(topic)
-        msg.header = p["header"]
-        msg.data = p["data"]
-        msg.b_o_s, msg.e_o_s = p["b_o_s"], p["e_o_s"]
-        msg.granulepos, msg.packetno = p["granulepos"], p["packetno"]
-        return msg
-
-
-class _TheoraHeaders:
-    """theora_image_transport's connectCallback: the stream's header packets to each new
-    subscriber alone (rospy's per-peer publish)."""
-
-    def __init__(self, cam):
-        self.cam = cam
-
-    def peer_subscribe(self, topic_name, topic_publish, peer_publish):
-        th = self.cam.theora
-        for p in (th.stream_header if th is not None else []):
-            peer_publish(self.cam._packet_msg(self.cam.plugins["theora"], p))
-
-    def peer_unsubscribe(self, topic_name, num_peers):
-        pass
-
-
-def compressed_image(msg, cam: dict, rgb, config: dict):
-    """compressed_image_transport's encoding of an rgb8 frame: the frame's header, format
-    "<encoding>; <jpeg|png> compressed bgr8" and the frame converted to bgr8, as JPEG with
-    the configured quality (progressive, optimize, restart interval) or as PNG at
-    png_level."""
-    import cv2
-
-    bgr = np.ascontiguousarray(rgb[:, :, ::-1])
-    if config.get("format") == "png":
-        kind = "png"
-        ok, buf = cv2.imencode(".png", bgr, [cv2.IMWRITE_PNG_COMPRESSION, int(config["png_level"])])
-    else:
-        kind = "jpeg"
-        ok, buf = cv2.imencode(".jpg", bgr, [
-            cv2.IMWRITE_JPEG_QUALITY, int(config["jpeg_quality"]),
-            cv2.IMWRITE_JPEG_PROGRESSIVE, int(bool(config["jpeg_progressive"])),
-            cv2.IMWRITE_JPEG_OPTIMIZE, int(bool(config["jpeg_optimize"])),
-            cv2.IMWRITE_JPEG_RST_INTERVAL, int(config["jpeg_restart_interval"])])
-    if not ok:
-        raise RuntimeError(f"{kind} encoding failed")
-    msg.header.frame_id = cam["frame_id"]
-    msg.format = f"{cam['encoding']}; {kind} compressed bgr8"
-    msg.data = buf.tobytes()
-    return msg
+        ranges = np.frombuffer(payload, np.float32).astype(np.float64)
+        for lo, hi in self.ignore:      # the SDK zeroes a node in an ignored sector
+            ranges[(self.nodes >= lo) & (self.nodes <= hi)] = 0.0
+        ok = self._returns(ranges)
+        cells = np.full(self.n, math.inf if self.inf_invalid else 0.0)
+        put = ok & (self.cells < self.n)
+        cells[self.cells[put]] = ranges[put]
+        self._publish(h, self.inc, self.scan_time, self.time_increment, cells,
+                      self.nodes[ok], ranges[ok],
+                      [float(i * self.time_increment) for i in np.nonzero(ok)[0]])
 
 
 def lazy_pipeline(running: bool, event: str, topic: str, counts: dict, images, clouds) -> bool:
     """Whether orbbec_camera's pipeline runs after one subscriber event of its publishers
     (enable_pipeline true; the driver's connect/disconnect callbacks, ob_camera_node.cpp
-    L535-L617, ros_setup.cpp L219-L243), `counts` the subscriber counts at that moment:
-    a subscriber to an image or point-cloud topic starts it; an image topic losing one stops
-    it when no image topic has any left; a point cloud losing its last one does too
-    (whether or not the other cloud still has subscribers, as the driver does)."""
-    if event == "subscribe":
+    L535-L617, ros_setup.cpp L219-L243) or one successful toggle_<stream> ("toggle"),
+    `counts` the subscriber counts at that moment: a subscriber to an image or point-cloud
+    topic starts it, and a toggle restarts it, looking at no subscriber (toggleSensor,
+    ros_service.cpp L509-L541); an image topic losing one stops it when no image topic has
+    any left; a point cloud losing its last one does too (whether or not the other cloud
+    still has subscribers, as the driver does)."""
+    if event in ("subscribe", "toggle"):
         return True
     no_image = all(counts[t] == 0 for t in images)
     if topic in images:
@@ -330,11 +228,20 @@ class AstraProPlus:
     returns the CameraInfo the stream publishes, get_camera_params the same recorded
     intrinsics (depth on the left, colour on the right; with depth registered to colour,
     as recorded, the extrinsic between them is identity), and toggle_<stream> stops or
-    restarts that stream (and the point clouds built from it); toggling a stream to the
-    state it is in fails with the driver's message. The other services keep their default
-    answers."""
+    restarts that stream (and the point clouds built from it), starting the pipeline again
+    whether or not anyone subscribes; toggling a stream to the state it is in fails with the
+    driver's message. The device's properties are the record's estimate for the simulated
+    wire (/camera/camera notes): one per setter, at 0, or false for a boolean, but colour and
+    IR auto exposure true and the laser on (set_laser's own estimate); a setter stores its
+    value, the matching getter returns it, a reset restores 0. Of their effects only the
+    record's estimates are modelled: a set mirror flips its stream's published image
+    left-right (not the point clouds), and with the laser off the depth image holds no depth
+    and the point clouds no points. switch_ir takes only "left" or "right". The other
+    services keep their default answers."""
 
     def __init__(self, node):
+        import queue
+
         self.node = node
         iface = node.iface
         self.rgb = camera_row(iface, "/camera/rgb/image_raw")
@@ -350,6 +257,18 @@ class AstraProPlus:
             self.infos[cam["info_topic"]] = fill_camera_info(node.new(cam["info_topic"]), cam)
         self.streams = {"color": self.rgb, "depth": self.depth, "ir": self.ir}
         self.enabled = {s: True for s in self.streams}
+        # the device's properties, one per setter (set_<property>; set_ldp's getter is
+        # get_ldp_status): 0, or false for a boolean, but the driver switches colour and IR
+        # auto exposure on at start (ros_setup.cpp L99-L101), and the laser is on (set_laser's
+        # estimate: no depth only from a data false on)
+        self.props = {}
+        for s in common.services_of(iface, node.name):
+            base = s["name"].rpartition("/")[2]
+            if base.startswith("set_"):
+                self.props[base[len("set_"):]] = False if s["type"] == "std_srvs/SetBool" else 0
+        for prop in ("color_auto_exposure", "ir_auto_exposure", "laser"):
+            if prop in self.props:
+                self.props[prop] = True
         self.tf_rows = [r for r in iface.get("tf", []) if r.get("publisher") == node.name
                         and not r.get("optional")]
         self.tf_rate = float(common.param(iface, "/camera/camera/tf_publish_rate", 10.0))
@@ -362,12 +281,11 @@ class AstraProPlus:
         self.clouds = ["/camera/depth/points", "/camera/depth_registered/points"]
         self.running = False
         self.sub = None
+        # the pipeline's events, handled in order: subscriber events and successful toggles
+        self.events = queue.Queue()
 
     def start(self):
-        import queue
-
         threading.Thread(target=self._tf_loop, daemon=True).start()
-        self.events = queue.Queue()
         # the driver's per-connection subscribe/unsubscribe callbacks: rospy's
         # SubscribeListener on each image and point-cloud publisher, handled in order
         for t in (*self.images, *self.clouds):
@@ -433,18 +351,20 @@ class AstraProPlus:
         rgb = np.frombuffer(payload[:n * 3], np.uint8).reshape(h, w, 3)
         depth = np.frombuffer(payload[n * 3:n * 3 + n * 4], np.float32).reshape(h, w)
         lo, hi = self.depth_range
-        valid = (depth >= lo) & (depth <= hi)
+        # with the laser (the structured-light projector) off there is no depth at all
+        valid = (depth >= lo) & (depth <= hi) & bool(self.props.get("laser", True))
         if on["color"]:
-            data, step = encode(rgb, "rgb8")
+            data, step = encode(self._mirrored("color", rgb), "rgb8")
             self._image("/camera/rgb/image_raw", self.rgb, stamp, data, "rgb8", step, w, h)
         if on["depth"]:
             mm = np.where(valid, np.round(depth * 1000.0), 0).astype(np.uint16)
-            self._image("/camera/depth/image_raw", self.depth, stamp, mm.tobytes(), "16UC1",
-                        w * 2, w, h)
+            self._image("/camera/depth/image_raw", self.depth, stamp,
+                        self._mirrored("depth", mm).tobytes(), "16UC1", w * 2, w, h)
         if on["ir"]:
             lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
             ir = (lum * (1023.0 / 255.0)).astype(np.uint16)
-            self._image("/camera/ir/image_raw", self.ir, stamp, ir.tobytes(), "mono16", w * 2, w, h)
+            self._image("/camera/ir/image_raw", self.ir, stamp, self._mirrored("ir", ir).tobytes(),
+                        "mono16", w * 2, w, h)
         # each point cloud is built only while it has a subscriber (a cloud nobody receives
         # is never seen); the driver publishes them from the same depth frame
         want_pts = on["depth"] and self._listened("/camera/depth/points")
@@ -464,6 +384,12 @@ class AstraProPlus:
         self._cloud("/camera/depth_registered/points", "camera_color_optical_frame", stamp,
                     xyz, packed)
 
+    def _mirrored(self, stream, img):
+        """A stream's image as published: flipped left-right while its mirror is set (the
+        estimate of set_<stream>_mirror, as the driver's flip_<stream> does it); the point
+        clouds are built from the frame as rendered."""
+        return img[:, ::-1] if self.props.get(f"{stream}_mirror") else img
+
     def _listened(self, topic) -> bool:
         pub = (getattr(self.node, "pub", None) or {}).get(topic)
         return pub is None or pub.get_num_connections() > 0
@@ -479,6 +405,7 @@ class AstraProPlus:
                 # the driver's callback returns false: the call fails
                 raise rospy.ServiceException(f"{stream} Already {'ON' if want else 'OFF'}")
             self.enabled[stream] = want
+            self.events.put(("toggle", None))     # the pipeline starts again
             return SetBoolResponse(success=True, message="")
         if base.startswith("get_") and base.endswith("_camera_info") and \
                 base[len("get_"):-len("_camera_info")] in self.streams:
@@ -503,7 +430,38 @@ class AstraProPlus:
                 l_intr_p=intr(self.depth), r_intr_p=intr(self.rgb),
                 r2l_r=[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], r2l_t=[0.0, 0.0, 0.0],
                 success=True, message="")
+        if base == "switch_ir" and req.data not in ("left", "right"):
+            import rospy
+
+            # the driver's callback returns false without touching the device: the call fails
+            raise rospy.ServiceException(f"switch_ir: {req.data!r} is neither left nor right")
+        kind, _, prop = base.partition("_")
+        prop = "ldp" if base == "get_ldp_status" else prop
+        if kind in ("get", "set", "reset") and prop in self.props:
+            return self._property(kind, prop, req)
         return None
+
+    def _property(self, kind, prop, req):
+        """A device property's getter, setter or reset at the record's estimate: the setter
+        stores the value (set_auto_white_balance's int32 passed as a bool, read back as 0 or
+        1), the getter returns it, the reset restores 0."""
+        from orbbec_camera.srv import GetBoolResponse, GetInt32Response, SetInt32Response
+        from std_srvs.srv import EmptyResponse, SetBoolResponse
+
+        flag = isinstance(self.props[prop], bool)
+        if kind == "reset":
+            self.props[prop] = 0
+            return EmptyResponse()
+        if kind == "get":
+            return (GetBoolResponse if flag else GetInt32Response)(
+                data=self.props[prop], success=True, message="")
+        if flag:
+            self.props[prop] = bool(req.data)
+        elif prop == "auto_white_balance":
+            self.props[prop] = int(bool(req.data))
+        else:
+            self.props[prop] = int(req.data)
+        return (SetBoolResponse if flag else SetInt32Response)(success=True, message="")
 
     def _cloud(self, topic, frame, stamp, xyz, rgb):
         from sensor_msgs.msg import PointField
@@ -530,7 +488,7 @@ class AstraProPlus:
 
 
 BEHAVIOURS = {
-    "/ydlidar_lidar_publisher": YdLidar,
+    "/ydlidar_lidar_publisher": Lidar4Ros,
     "/camera/camera": AstraProPlus,
     "/usb_cam": ArmCamera,
 }

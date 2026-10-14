@@ -3,7 +3,7 @@
 Discovers the robots on a rosbridge wire through typed signatures, validates each against
 its packaged profile (every required endpoint with its type, and nothing else under the
 profile's names but optional rows and ROS infrastructure), and reports each profile camera
-as live, stale or missing. It publishes nothing: it only calls rosapi and subscribes.
+as live, stale, silent or missing. It publishes nothing: it only calls rosapi and subscribes.
 
 Exit status: 0 pass; 1 validation failed, an expected camera is not live, ambiguous
 candidates, or no supported robot; 2 bad arguments (unknown id); 3 wire unreachable.
@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from robot_console import camera as cam
 from robot_console.discovery import (
@@ -26,6 +26,8 @@ from robot_console.rosbridge import DEFAULT_URL, Rosbridge, TransportError, chec
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_UNREACHABLE = 0, 1, 2, 3
 ROSAPI_TIMEOUT_S = 5.0
 LIVE_FRAMES = 2       # frames that show a stream is live (one frame alone is not evidence)
+#: The wire check's camera report (console spec §2.4): every profile camera is one of these.
+LIVE, STALE, SILENT, MISSING = "live", "stale", "silent", "missing"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -67,24 +69,34 @@ def check_cameras(rb: Rosbridge, targets: List[Target], graph, out) -> bool:
     ok = True
     now = time.monotonic()
     for s in cams.streams.values():
-        st = s.state(now)
-        if st == cam.OFF:                # sampled, unsubscribed, and never delivered a frame
-            st = cam.SILENT if s.spec.silent_note else cam.STALE
-        if s.frame_at is not None and s.frames >= LIVE_FRAMES and s.error is None:
-            st = cam.LIVE           # sampled live, then unsubscribed by the check itself
-        elif st == cam.LIVE and s.frames < LIVE_FRAMES:
-            st = cam.STALE          # a single frame is not evidence of a live stream
-        label = {cam.LIVE: "live", cam.MISSING: "missing"}.get(st, "stale" if st in (cam.STALE, cam.WAITING) else st)
-        detail = (f"live ({s.frames} frames, sampled alone)" if st == cam.LIVE
-                  else f"no frames: {s.spec.silent_note}" if st == cam.SILENT
-                  else f"stale: no frame within {window:.1f} s" if s.frame_at is None and st == cam.STALE
-                  else s.status_text(now))
+        label, detail = camera_report(s, window, now)
         flag = " (optional)" if s.spec.optional else ""
         print(f"  camera {s.spec.topic}{flag}: {label.upper()} - {detail}", file=out)
-        if st != cam.LIVE and not s.spec.optional:
+        if label != LIVE and not s.spec.optional:
             ok = False
     cams.close()
     return ok
+
+
+def camera_report(s: cam.CameraStream, window: float, now: float) -> Tuple[str, str]:
+    """(label, detail) of a sampled stream, the label one of the four the spec names (§2.4, from §2.3's
+    definitions): live (it delivered the frames that show it live), missing (its topic is not on the wire),
+    silent (an advertised stream that may never deliver, whose silent note the profile gives, delivered nothing)
+    or stale (no current frame within the window: none at all, only one, or only frames that cannot be shown, the
+    reason given)."""
+    if s.missing:
+        return MISSING, s.status_text(now)
+    if s.error:                      # frames arrived, but none can be shown: no current frame
+        why = "frames arrive in a form the profile does not document" if s.unsupported \
+            else "frames arrive but cannot be decoded"
+        return STALE, f"no frame could be shown within {window:.1f} s: {why}: {s.error}"
+    if s.frame_at is not None and s.frames >= LIVE_FRAMES:
+        return LIVE, f"live ({s.frames} frames, sampled alone)"     # sampled live, then unsubscribed by the check
+    if s.frames:                     # a single frame is not evidence of a live stream
+        return STALE, f"only {s.frames} frame within {window:.1f} s ({LIVE_FRAMES} show a stream live)"
+    if s.spec.silent_note:
+        return SILENT, f"no frames: {s.spec.silent_note}"
+    return STALE, f"no frame within {window:.1f} s"
 
 
 def report_target(t: Target, out) -> None:

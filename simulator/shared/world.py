@@ -42,19 +42,11 @@ RTF_WARN = 0.90
 RTF_HISTORY = 360
 
 
-#: MuJoCo's own bound for a sane state value (mjMAXVAL)
-MAX_VALUE = 1e10
-
-
 def _no_autoreset(model) -> None:
     """MuJoCo resets the whole simulation -- time, every robot and scene object -- to its
-    initial state when a step goes bad; the world recovers instead (`World._recover`)."""
+    initial state when a step goes bad. There is no reset (simulator/README.md, Timing):
+    a step's result stands as the physics computed it."""
     model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
-
-
-def _diverged(d) -> bool:
-    """A non-finite or huge position, velocity or acceleration (MuJoCo's own test)."""
-    return not all(np.all(np.abs(a) <= MAX_VALUE) for a in (d.qpos, d.qvel, d.qacc))
 
 
 @dataclass
@@ -134,6 +126,9 @@ class World:
         # thread before its next step (see set_ctrl)
         self._ctrl_lock = threading.Lock()
         self._ctrl_pending: dict = {}
+        #: unpowered actuators, by full name -> the (gain, bias) they have powered; their
+        #: model's gain and bias are zero (see set_power)
+        self._unpowered: dict = {}
 
     # ------------------------------------------------------------------ robots
 
@@ -294,8 +289,46 @@ class World:
 
     def _swap(self, model, data) -> None:
         _no_autoreset(model)
+        # a recompile builds every actuator powered: one that was unpowered stays so (its
+        # gain and bias as this model compiled them kept for re-powering); a removed
+        # robot's are forgotten
+        for name in list(self._unpowered):
+            a = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+            if a < 0:
+                del self._unpowered[name]
+            else:
+                self._unpower(model, a, name)
         self.model, self.data = model, data
         self.version += 1
+
+    def _unpower(self, model, a: int, name: str) -> None:
+        self._unpowered[name] = (model.actuator_gainprm[a].copy(),
+                                 model.actuator_biasprm[a].copy())
+        model.actuator_gainprm[a][:] = 0.0
+        model.actuator_biasprm[a][:] = 0.0
+
+    def set_power(self, name: str, on: bool) -> None:
+        """Unpower (on False) or re-power an actuator by full name. Unpowered, it applies
+        no force -- its gain and bias are zero, so its joint moves only as the physics
+        moves it, against the joint's own damping and friction -- and it stays so through
+        recompiles until it is re-powered, with the gain and bias its model compiled.
+        Its control target is kept either way."""
+        def apply():
+            m = self.model
+            a = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+            if a < 0:
+                raise KeyError(f"no actuator {name!r}")
+            if not on and name not in self._unpowered:
+                self._unpower(m, a, name)
+            elif on and name in self._unpowered:
+                gain, bias = self._unpowered.pop(name)
+                m.actuator_gainprm[a][:] = gain
+                m.actuator_biasprm[a][:] = bias
+        self.call(apply)
+
+    def powered(self, name: str) -> bool:
+        """Whether an actuator (full name) is powered (see set_power)."""
+        return name not in self._unpowered
 
     # ------------------------------------------------------------------ names
 
@@ -407,19 +440,6 @@ class World:
             except queue.Empty:
                 item = None
 
-    def _recover(self, d, qpos, act) -> None:
-        """The divergence guard (simulator/README.md, Timing): a batch of steps that left a
-        non-finite or huge position, velocity or acceleration is undone -- every position
-        and activation back to where it was before the batch, every velocity zero -- and
-        the simulation steps on from there, its time and actuator targets kept."""
-        self.log("warning: physics diverged; positions kept from before the step, "
-                 "velocities cleared")
-        d.qpos[:] = qpos
-        d.act[:] = act
-        d.qvel[:] = 0
-        d.qacc_warmstart[:] = 0
-        mujoco.mj_forward(self.model, d)
-
     def _run(self) -> None:
         wall0 = time.monotonic()
         with self.lock:
@@ -441,10 +461,7 @@ class World:
                     # the physics (calls are still served every few milliseconds)
                     n = int(min(STEP_BATCH, max(1, math.ceil((target - d.time)
                                                                 / self.model.opt.timestep))))
-                    before = (d.qpos.copy(), d.act.copy())
                     mujoco.mj_step(self.model, d, nstep=n)
-                    if _diverged(d):
-                        self._recover(d, *before)
                 steps += 1
                 if steps >= 200:
                     break

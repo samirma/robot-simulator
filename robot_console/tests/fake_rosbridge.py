@@ -10,8 +10,14 @@ the earlier active goals (CANCELED, as a ros2_control controller's preempted goa
 ``reject`` refuses the new goal, answered as rosbridge_suite 2.5 and later answer a rejected
 goal (result false, "Action goal was rejected", status 0), except that a "silent" server's
 rejection is never answered, as before rosbridge 2.5; ``parallel`` runs it beside the others.
-An accepted goal is acknowledged with one feedback message when the client asks for feedback;
-a slow server's (``reply_delay``) acknowledgement and result reach the client late.
+An accepted goal is acknowledged with one feedback message when the client asks for feedback (not by a
+``no_feedback`` server), and every server lists its goals, also another client's, in its goal status as
+rclpy's action server does: the whole list is published on ``<action>/_action/status`` as a goal is
+accepted (accepted, then executing) and as it ends, and the last list reaches a new subscriber at once
+(the topic is transient local); a goal it rejects is never listed. A ``silent`` server publishes no
+status either, so its goals are never acknowledged; an ``unanswered_reject`` server lists its goals but
+leaves a rejected goal unanswered, as rosbridge before 2.5 does. A slow server's (``reply_delay``)
+acknowledgement, status and result reach the client late.
 Its behaviour follows the stock servers the console was checked against (rosbridge_suite on
 Noetic, Humble and Jazzy): ROS 2 hides ``_action`` endpoints from rosapi and lists actions
 through ``/rosapi/action_servers``.
@@ -22,6 +28,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -47,7 +54,7 @@ INFRA = {
 
 def depth_mm(i: int, n: int, near: int = 70, far: int = 500) -> int:
     """The depth sample of pixel ``i`` of ``n`` in a 16UC1 frame (millimetres): pixel 0 has no depth (0),
-    the others rise from ``near`` (pixel 1) to ``far`` (the last): by default 70 to 500 mm, the D405's recorded
+    the others rise from ``near`` (pixel 1) to ``far`` (the last): by default 70 to 500 mm, the D405's documented
     range; a camera row's ``depth_mm`` gives its own (its profile range)."""
     return 0 if i == 0 else near + round((i - 1) * (far - near) / (n - 2))
 
@@ -133,9 +140,14 @@ class FakeRosbridge:
         self.ops_lock = threading.Lock()
         self.clients: List[Client] = []
         self.service_behaviour: Dict[str, Any] = {}   # name -> "fail" | "hang" | callable
-        # ros2 action -> "silent" (no feedback, no preemption result, no answer to a rejected goal)
-        # | "abort" (goals end ABORTED)
+        # ros2 action -> "silent" (no feedback, no goal status, no preemption result, no answer to a rejected
+        # goal) | "no_feedback" (no feedback; status and results as usual) | "unanswered_reject" (a rejected goal
+        # is never answered; the rest as usual) | "abort" (goals end ABORTED)
         self.action_behaviour: Dict[str, str] = {}
+        # ros2 action -> its goal status list (action_msgs/GoalStatusArray.status_list: every goal it accepted, of
+        # any client, with its status) and the last list published, which a new subscriber receives at once
+        self.status: Dict[str, List[dict]] = {}
+        self.status_latched: Dict[str, dict] = {}
         # ros2 action -> seconds by which what the server sends about a goal arriving now (its
         # acknowledging feedback, its result) reaches the client late: a slow server
         self.reply_delay: Dict[str, float] = {}
@@ -227,8 +239,42 @@ class FakeRosbridge:
         gid = f"other-{len(self.goals)}"
         now = time.monotonic()
         self.goals[gid] = {"client": None, "action": action, "t_sent": now, "t_end": now + seconds,
-                           "done": False, "t_done": None}
+                           "done": False, "t_done": None, "uuid": self._uuid()}
+        self._status(gid, 2)
         return gid
+
+    @staticmethod
+    def _uuid() -> str:
+        """A goal id (unique_identifier_msgs/UUID's 16 bytes, as rosbridge writes a uint8 array: base64)."""
+        return base64.b64encode(os.urandom(16)).decode()
+
+    def _status(self, gid: str, code: int, delay: float = 0.0) -> None:
+        """Goal ``gid`` has status ``code`` (action_msgs/GoalStatus: 1 accepted, 2 executing, 4 succeeded,
+        5 canceled, 6 aborted): its action server publishes its whole status list, which reaches the clients
+        ``delay`` late, as the goal's other replies do; a silent server publishes none."""
+        g = self.goals[gid]
+        if self.action_behaviour.get(g["action"]) == "silent":
+            return
+        lst = self.status.setdefault(g["action"], [])
+        e = next((x for x in lst if x["goal_info"]["goal_id"]["uuid"] == g["uuid"]), None)
+        if e is None:
+            t = self.robot_time()
+            e = {"goal_info": {"goal_id": {"uuid": g["uuid"]},
+                               "stamp": {"sec": int(t), "nanosec": int((t - int(t)) * 1e9)}}, "status": code}
+            lst.append(e)
+        e["status"] = code
+        msg = {"status_list": copy.deepcopy(lst)}
+        topic = f"{g['action']}/_action/status"
+
+        def publish() -> None:
+            self.status_latched[g["action"]] = msg
+            self._broadcast(topic, msg)
+        if delay > 0:
+            t = threading.Timer(delay, publish)
+            t.daemon = True
+            t.start()
+        else:
+            publish()
 
     def ops_of(self, op: str) -> List[dict]:
         with self.ops_lock:
@@ -338,6 +384,9 @@ class FakeRosbridge:
             c.throttle[sid] = float(msg.get("throttle_rate") or 0) / 1000.0
             if msg["topic"] in self.samples and self._row(msg["topic"]).get("latched") and msg["topic"] not in self.paused:
                 c.send({"op": "publish", "topic": msg["topic"], "msg": self.samples[msg["topic"]]})
+            action = msg["topic"][: -len("/_action/status")] if msg["topic"].endswith("/_action/status") else None
+            if action in self.status_latched:          # the status topic is transient local
+                c.send({"op": "publish", "topic": msg["topic"], "msg": self.status_latched[action]})
         elif op == "unsubscribe":
             sid = msg.get("id") or msg["topic"]
             c.subs.pop(sid, None)
@@ -350,12 +399,13 @@ class FakeRosbridge:
                 c.send({"op": "action_result", "id": msg.get("id"), "action": msg["action"],
                         "values": "Action does not exist", "status": 6, "result": False})
                 return
-            silent = self.action_behaviour.get(msg["action"]) == "silent"
+            beh = self.action_behaviour.get(msg["action"])
+            silent = beh == "silent"
             busy = spec.get("busy", "preempt")
             running = [gid for gid, g in list(self.goals.items()) if g["action"] == msg["action"] and not g["done"]]
             if busy == "reject" and running:
                 self.rejected.append({"id": msg.get("id"), "action": msg["action"], "t": time.monotonic()})
-                if not silent:
+                if not silent and beh != "unanswered_reject":
                     c.send({"op": "action_result", "id": msg.get("id"), "action": msg["action"],
                             "values": "Action goal was rejected", "status": 0, "result": False})
                 return
@@ -366,8 +416,10 @@ class FakeRosbridge:
             delay = float(self.reply_delay.get(msg["action"], 0.0))
             self.goals[msg["id"]] = {"client": c, "action": msg["action"], "t_sent": now,
                                      "t_end": now + float(spec.get("exec_s", 3.0)),
-                                     "done": False, "t_done": None, "delay": delay}
-            if msg.get("feedback") and not silent:
+                                     "done": False, "t_done": None, "delay": delay, "uuid": self._uuid()}
+            self._status(msg["id"], 1, delay)             # accepted, then executing (rclpy's server publishes both)
+            self._status(msg["id"], 2, delay)
+            if msg.get("feedback") and not silent and beh != "no_feedback":
                 self._reply(c, {"op": "action_feedback", "id": msg["id"], "action": msg["action"], "values": {}}, delay)
         elif op == "cancel_action_goal" and self.dialect == "ros2":
             g = self.goals.get(msg.get("id"))
@@ -380,6 +432,7 @@ class FakeRosbridge:
             return
         g["done"] = True
         g["t_done"] = time.monotonic()
+        self._status(gid, status, g.get("delay", 0.0))     # the status ends the goal before its result comes
         if g["client"] is not None:
             self._reply(g["client"], {"op": "action_result", "id": gid, "action": g["action"], "values": {},
                                       "status": status, "result": True}, g.get("delay", 0.0))

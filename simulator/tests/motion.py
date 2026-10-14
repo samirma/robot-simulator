@@ -310,14 +310,23 @@ def wait_joints(sim_port, rid, target: dict, tolerance: float, timeout: float) -
         time.sleep(0.2)
 
 
-def peak_joint(sim_port, rid, name: str, seconds: float) -> float:
-    """The largest position a joint reaches over `seconds`."""
+def peak_joint(sim_port, rid, name: str, seconds: float, sign: int = 1) -> float:
+    """The largest position (times `sign`) a joint reaches over `seconds`."""
     t0 = time.monotonic()
     peak = -math.inf
     while time.monotonic() - t0 < seconds:
-        peak = max(peak, joints(sim_port, rid)[name])
+        peak = max(peak, sign * joints(sim_port, rid)[name])
         time.sleep(0.1)
     return peak
+
+
+def joint_directions(rid: str) -> dict:
+    """{joint: +-1}: the URDF joint angle (the simulation's readings) is the direction times
+    the robot controller's angle (the recorded commands): the record's
+    model.joint_directions; a joint it does not list has direction 1."""
+    rows = (wirecheck.interface(rid).get("model") or {}).get("joint_directions") or []
+    return collections.defaultdict(lambda: 1, {j: int(r["direction"]) for r in rows
+                                               for j in r.get("joints") or []})
 
 
 def at_rest(sim_port, rid, joint_names, window=0.5, timeout=4.0) -> bool:

@@ -32,9 +32,14 @@ def ros1_name(node: str) -> list:
     return args
 
 
-def ros1_static_tf(plan: Plan, iface: dict, package: str = "tf"):
+def ros1_static_tf(plan: Plan, iface: dict):
     """Every non-optional static transform whose publisher is a `static_transform_publisher`
-    node of the boot, run as that stock node with the recorded pose and period."""
+    node of the boot: tf2_ros's run as that stock node with the recorded pose (latched on
+    /tf_static); tf's (periodic on /tf) served by `_ros1_drivers.StaticTransformPublisher`
+    on a fixed schedule. The stock tf program sleeps a full period after each send, so its
+    rate is 1 / (period + the sleep's overrun): in the wire's Docker VM a sleep overruns by
+    about 1.4 ms, and the myAGV's 10 ms /base2laser_link ran at 86-88 Hz, below the
+    acceptance bounds of its recorded 100 Hz."""
     nodes = {n["name"]: n for n in iface.get("nodes", []) if not n.get("optional")}
     for row in iface.get("tf", []):
         if row.get("optional") or not row.get("static"):
@@ -43,8 +48,6 @@ def ros1_static_tf(plan: Plan, iface: dict, package: str = "tf"):
         if node is None or node.get("executable") != "static_transform_publisher":
             continue
         if node["package"] == "tf":
-            # periodic on /tf: served on a fixed schedule so the recorded rate holds
-            # (robots/_ros1_drivers.StaticTransformPublisher)
             ros1_emulated(plan, node["name"])
             continue
         x, y, z = row.get("xyz", [0, 0, 0])

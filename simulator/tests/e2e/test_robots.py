@@ -16,6 +16,7 @@ import time
 
 import numpy as np
 import pytest
+import yaml
 
 from conftest import Spawn, docker_containers, docker_ok, engine_ready, real_time_problems, \
     running_sim, wait_no_containers
@@ -24,6 +25,7 @@ import motion
 import protocol
 import registry
 import wirecheck
+import worktop_objects
 from rosbridge_client import Rosbridge
 
 ENGINES = [("molmospaces", "ithor:1", 9481), ("robocasa", "robocasa:1-1", 9482)]
@@ -129,7 +131,7 @@ def test_loads_with_its_embodiment(robot):
         # an arm on the worktop has its six worktop objects around it (spec §2.3); the
         # motions below run with them there
         if robot.placement == "worktop":
-            assert set(me["staged"]) == {"apple", "plate", "bowl", "mug", "banana", "lemon"}
+            assert set(me["staged"]) == set(worktop_objects.OBJECTS)
             bodies = c.call("bodies", names=[o["body"] for o in me["staged"].values()])["bodies"]
             assert len(bodies) == 6
         else:
@@ -189,8 +191,7 @@ def test_the_repository_reaches_the_wire_read_only(robot):
 JUDGED_BY = {
     "myagv": {"drive displacement": "test_motion", "drive rotation": "test_motion",
               "residual chassis speed": "test_motion",
-              "lidar range, 0.12-1 m": "test_sensors", "lidar range, 1-6 m": "test_sensors",
-              "lidar scan rate": "test_rates (within ±10%)"},
+              "lidar range, 0.12-1 m": "test_sensors", "lidar range, 1-6 m": "test_sensors"},
     "ainex": {"walk displacement": "test_motion", "walk heading drift": "test_motion",
               "head joint": "test_motion", "action group": "test_motion",
               "standing height": "here"},
@@ -631,25 +632,28 @@ def rosmaster_arm(port, sim_port):
 
 
 def ainex_head(port, sim_port):
-    """The head pan to the recorded example, judged by the joint readings and by the
-    recorded feedback: /ros_robot_controller/bus_servo/get_position answers success and
-    each head servo's (ids 23, 24) position in pulses, pulse = 500 + rad * 1000/240 deg."""
+    """The head pan to the recorded example, judged by the joint readings -- the URDF joint
+    turns the commanded angle times its recorded direction (model.joint_directions: a
+    positive pan turns the head left, the URDF head_pan negative) -- and by the recorded
+    feedback: /ros_robot_controller/bus_servo/get_position answers success and each head
+    servo's (ids 23, 24) position in pulses, pulse = 500 + rad * 1000/240 deg."""
     out = []
+    dirs = motion.joint_directions("ainex")
     rb = Rosbridge("127.0.0.1", port)
     try:
         rb.advertise("/head_pan_controller/command", "ainex_interfaces/HeadState")
         time.sleep(0.8)
         rb.publish("/head_pan_controller/command", {"position": 0.5, "duration": 0.5})
         t_head = motion.tol("ainex", "head joint")["absolute"]
-        err = motion.wait_joints(sim_port, "ainex", {"head_pan": 0.5}, t_head, 4)
+        err = motion.wait_joints(sim_port, "ainex", {"head_pan": dirs["head_pan"] * 0.5}, t_head, 4)
         if err["head_pan"] > t_head:
             out.append(f"head error {err}")
         per_rad = 1000.0 / math.radians(240.0)
         reply = rb.call("/ros_robot_controller/bus_servo/get_position", {"id": [23, 24]},
                         timeout=20)
         got = {int(p["id"]): int(p["position"]) for p in reply.get("position") or []}
-        want = {23: 500 + 0.5 * per_rad, 24: 500 + motion.joints(sim_port, "ainex")["head_tilt"]
-                * per_rad}
+        want = {23: 500 + 0.5 * per_rad,
+                24: 500 + dirs["head_tilt"] * motion.joints(sim_port, "ainex")["head_tilt"] * per_rad}
         out += typed(rb, "ainex", "service_response",
                      "/ros_robot_controller/bus_servo/get_position", reply)
         if reply.get("success") is not True or set(got) != {23, 24}:
@@ -742,8 +746,8 @@ def ainex_action_group(port, sim_port):
     the record's stand-in under that name, a small kick on one foot --
     its legs move, then the robot stands where it stood, upright, at its standing height,
     every joint back at the init pose. Then the record's smoke example, one of its own
-    estimated groups (robots_specs/ainex/action_groups.yml) -- it moves the right arm and ends
-    back at the init pose."""
+    estimated groups (robots_specs/ainex/action_groups.yml) -- the joint its frames move
+    farthest gets there, and every joint it names ends back at the init pose."""
     out = []
     command = motion_row(wirecheck.interface("ainex"), "action_group")["command"]
     rb = Rosbridge("127.0.0.1", port)
@@ -779,18 +783,24 @@ def ainex_action_group(port, sim_port):
             out.append(f"action group {example['data']!r}: not standing where it stood "
                        f"(height {dz:+.4f} m, tilt {tilt:.3f} rad, moved {dxy:.4f} m)")
         j0 = j1
+        # the joint the smoke example moves farthest from the init pose, by its frames
+        frames = [f["offsets_rad"] or {} for f in yaml.safe_load(
+            (registry.get("ainex").folder_path / command["estimated_groups"]).read_text()
+        )["groups"][command["smoke_example"]["data"]]["frames"]]
+        big = max((abs(v), k) for off in frames for k, v in off.items())[1]
+        want = max(abs(off.get(big, 0.0)) for off in frames)
         rb.publish("/app/set_action", command["smoke_example"])
         moved = 0.0
         t0 = time.monotonic()
-        while time.monotonic() - t0 < 6:
+        while time.monotonic() - t0 < 7:
             j = motion.joints(sim_port, "ainex")
-            moved = max(moved, abs(j["r_sho_roll"] - j0["r_sho_roll"]))
+            moved = max(moved, abs(j[big] - j0[big]))
             time.sleep(0.1)
         time.sleep(1.0)
         j1 = motion.joints(sim_port, "ainex")
-        if moved < 0.5:
-            out.append(f"action group: r_sho_roll moved only {moved:.2f} rad")
-        back = {k: abs(j1[k] - j0[k]) for k in ("r_sho_roll", "r_sho_pitch", "r_el_pitch")}
+        if moved < want - t_ag:
+            out.append(f"action group: {big} moved only {moved:.2f} rad, its frames {want:.2f}")
+        back = {k: abs(j1[k] - j0[k]) for off in frames for k in off}
         if max(back.values()) > t_ag:
             out.append(f"action group: not back at the init pose {back}")
     finally:
@@ -861,12 +871,79 @@ def count(rb, topic, seconds, **kw) -> int:
     return len(collect(rb, topic, seconds, **kw))
 
 
+#: face_detect_node.py's run loop holds the node's lock while it waits for a frame and while
+#: it sleeps (#L110-L154), so a service of the node -- and an /app call that makes one --
+#: answers only once the loop happens to let the lock go: 0.2 s to 102 s measured on the
+#: simulated wire, the vendor node run unchanged
+FACE_DETECT_WAIT_S = 300.0
+
+
+def detection_problems(node: str, found: list) -> list:
+    """/object/pixel_coords while a detector runs: one ObjectsInfo per frame. The colour
+    detector, asked for no colour, finds none; the face detector reports each face it finds
+    as face_detect_node.py builds it (#L129-L136: label 'face', type 'rect', the 640 x 480
+    image size), what it finds being the scene's content."""
+    if not found:
+        return [f"{node}: no /object/pixel_coords while detection ran, recorded one per frame"]
+    objs = [o for m in found for o in m.get("data") or []]
+    if node == "/color_detection":
+        return [f"/color_detection asked for no colour reported {objs[:2]}"] if objs else []
+    bad = [o for o in objs if (o.get("label"), o.get("type"), o.get("width"),
+                               o.get("height")) != ("face", "rect", 640, 480)]
+    return [f"/face_detect reported {bad[:2]}, recorded label face, type rect, 640 x 480"] \
+        if bad else []
+
+
+def ainex_app_modes(rb, sim_port) -> list:
+    """app_node.py's modes (ros.yml /app/enter, /app/set_running): face_detect (6) turns the
+    head to (500, 630) pulses; set_running true starts its detection (/object/pixel_coords
+    with every frame, `detection_problems`) and false stops it; 0 is idle. The head is put
+    back after."""
+    out = []
+    t_head = motion.tol("ainex", "head joint")["absolute"]
+    per_rad = 1000.0 / math.radians(240.0)
+    try:
+        reply = rb.call("/app/enter", {"data": 6}, timeout=FACE_DETECT_WAIT_S)
+        out += typed(rb, "ainex", "service_response", "/app/enter", reply)
+        if reply.get("success") is not True:
+            out.append(f"/app/enter 6 answered {reply}, app_node answers success true")
+        dirs = motion.joint_directions("ainex")
+        want = {"head_pan": 0.0, "head_tilt": dirs["head_tilt"] * (630 - 500) / per_rad}
+        err = motion.wait_joints(sim_port, "ainex", want, t_head, 4)
+        if max(err.values()) > t_head:
+            out.append(f"/app/enter 6: the head is {err} rad off the face_detect pose")
+        reply = rb.call("/app/set_running", {"data": True}, timeout=FACE_DETECT_WAIT_S)
+        if reply.get("success") is not True:
+            out.append(f"/app/set_running true in face_detect answered {reply}")
+        found = collect(rb, "/object/pixel_coords", 2.0)
+        rb.call("/app/set_running", {"data": False}, timeout=FACE_DETECT_WAIT_S)
+        out += detection_problems("/face_detect", found)
+        time.sleep(0.3)
+        if count(rb, "/object/pixel_coords", 1.0):
+            out.append("/object/pixel_coords still published after /app/set_running false")
+    finally:
+        reply = rb.call("/app/enter", {"data": 0}, timeout=FACE_DETECT_WAIT_S)
+        if reply.get("success") is not True:
+            out.append(f"/app/enter 0 answered {reply}")
+        for joint in ("pan", "tilt"):
+            rb.advertise(f"/head_{joint}_controller/command", "ainex_interfaces/HeadState")
+        time.sleep(0.5)
+        for joint in ("pan", "tilt"):
+            rb.publish(f"/head_{joint}_controller/command", {"position": 0.0, "duration": 0.5})
+        time.sleep(1.0)
+    return out
+
+
 def ainex_app_nodes(port, sim_port) -> list:
     """The recorded behaviour of the AiNex's app and sensor nodes: /app/set_running false
     stops the gait and answers success false (app_node.py answers the request's data);
-    /sensor/button/enable gates /sensor/button/get_button_state (a released button reads
-    true); /color_detection/enter and /face_detect/enter start their image_result (rgb8,
-    labelled with the node's name)."""
+    /app/enter 6 (face_detect) answers success and turns the head to the mode's pulses
+    (500, 630); set_running true there starts /face_detect, whose /object/pixel_coords then
+    comes with every frame (`detection_problems`), and set_running false stops it;
+    /app/enter 0 returns to idle; /sensor/button/enable gates
+    /sensor/button/get_button_state (a released button reads true); /color_detection/enter
+    and /face_detect/enter start their image_result (rgb8, labelled with the node's name),
+    and <node>/start and <node>/stop start and stop /object/pixel_coords."""
     out = []
     iface = wirecheck.interface("ainex")
     ex = motion_row(iface, "walk")["command"]["example"]
@@ -891,6 +968,7 @@ def ainex_app_nodes(port, sim_port) -> list:
             if rb.call("/walking/is_walking", {}).get("state"):
                 out.append("/app/set_running false did not stop the gait")
                 rb.call("/walking/command", {"command": "stop"}, timeout=20)
+        out += ainex_app_modes(rb, sim_port)
         rb.call("/sensor/button/enable", {"data": False})
         time.sleep(0.3)
         if count(rb, "/sensor/button/get_button_state", 1.0):
@@ -905,12 +983,23 @@ def ainex_app_nodes(port, sim_port) -> list:
             out.append(f"/sensor/button/get_button_state reads {states[-1]} with the button "
                        f"released (the pull-up pin reads true)")
         for node in ("/color_detection", "/face_detect"):
-            rb.call(f"{node}/enter", {})
+            rb.call(f"{node}/enter", {}, timeout=FACE_DETECT_WAIT_S)
             try:
                 frames = collect(rb, f"{node}/image_result", 3.0, throttle_rate=1000,
                                  queue_length=1)
+                if count(rb, "/object/pixel_coords", 1.0):
+                    out.append(f"/object/pixel_coords published after {node}/enter alone")
+                rb.call(f"{node}/start", {}, timeout=FACE_DETECT_WAIT_S)
+                found = collect(rb, "/object/pixel_coords", 1.5)
+                rb.call(f"{node}/stop", {}, timeout=FACE_DETECT_WAIT_S)
+                for m in found[-1:]:
+                    out += typed(rb, "ainex", "message", "/object/pixel_coords", m)
+                time.sleep(0.3)
+                out += detection_problems(node, found)
+                if count(rb, "/object/pixel_coords", 1.0):
+                    out.append(f"/object/pixel_coords still published after {node}/stop")
             finally:
-                rb.call(f"{node}/exit", {})
+                rb.call(f"{node}/exit", {}, timeout=FACE_DETECT_WAIT_S)
             # the recorded frame (the node's name string)
             want = next(t for t in iface["topics"]
                         if t["name"] == f"{node}/image_result").get("frame_id")
@@ -921,6 +1010,144 @@ def ainex_app_nodes(port, sim_port) -> list:
             elif (frames[-1]["encoding"], frames[-1]["header"]["frame_id"]) != ("rgb8", want):
                 out.append(f"{node}/image_result is {frames[-1]['encoding']} labelled "
                            f"{frames[-1]['header']['frame_id']!r}, not rgb8 {want!r}")
+    finally:
+        rb.close()
+    return out
+
+
+#: joystick_control.py's step for the left stick forward (#L43-L49, #L72): set_step with
+#: period_time 400 ms, dsp_ratio 0.2, y_swap_amplitude 0.02 and x_move_amplitude 0.013 m
+JOYSTICK_FORWARD = {"period_time": 400.0, "dsp_ratio": 0.2, "y_swap_amplitude": 0.02,
+                    "x_move_amplitude": 0.013, "y_move_amplitude": 0.0,
+                    "angle_move_amplitude": 0.0, "period_times": 0}
+
+
+def ainex_joystick_control(port, sim_port) -> list:
+    """/joystick_control is the vendor's joystick_control.py: a /joy with the left stick
+    forward (axes[1] 1.0, after the idle receiver's neutral state) makes its GaitManager
+    publish /walking/set_param with the forward step (JOYSTICK_FORWARD) and start the gait;
+    the stick back at neutral -- the idle receiver's next autorepeat of the neutral state --
+    stops it (joystick_control.py#L42-L79)."""
+    out = []
+    rb = Rosbridge("127.0.0.1", port)
+    try:
+        params = []
+        rb.subscribe("/walking/set_param", lambda m: params.append(m["msg"]))
+        rb.advertise("/joy", "sensor_msgs/Joy")
+        time.sleep(1.0)
+        params.clear()
+        rb.publish("/joy", {"axes": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                            "buttons": [0] * 15})
+        walked, t0 = False, time.monotonic()
+        while time.monotonic() - t0 < 3.0 and not walked:
+            walked = rb.call("/walking/is_walking", {}, timeout=20).get("state") is True
+            time.sleep(0.03)
+        t1 = time.monotonic()
+        while time.monotonic() - t1 < 10.0 and \
+                rb.call("/walking/is_walking", {}, timeout=20).get("state"):
+            time.sleep(0.2)
+        stopped = rb.call("/walking/is_walking", {}, timeout=20).get("state") is False
+        for m in params[:1]:
+            out += typed(rb, "ainex", "message", "/walking/set_param", m)
+        fwd = [m for m in params if all(abs(float(m.get(k, math.nan)) - v) < 1e-6
+                                        for k, v in JOYSTICK_FORWARD.items())]
+        if not fwd:
+            out.append(f"/joystick_control: no /walking/set_param with the forward step "
+                       f"{JOYSTICK_FORWARD} after a /joy with the left stick forward "
+                       f"(got {params[:2]})")
+        if not walked:
+            out.append("/joystick_control: the left stick forward did not start the gait")
+        if not stopped:
+            out.append("/joystick_control: the gait still walks 10 s after the stick went "
+                       "back to neutral")
+            rb.call("/walking/command", {"command": "stop"}, timeout=20)
+        rb.unsubscribe("/walking/set_param")
+    finally:
+        rb.close()
+    return out
+
+
+def ainex_servo_state(port, sim_port) -> list:
+    """/ros_robot_controller/bus_servo/set_state as the record has it, judged by control-port
+    readings where the record publishes no feedback: enable_torque 0 unpowers a servo -- its
+    joint's actuator force is zero and the joint goes limp: the right elbow yaw (servo 20),
+    which its servo holds against gravity at the init pose, swings down, and a position
+    command to the unpowered head tilt (servo 24) moves nothing; enable_torque 1 powers them
+    again, and a position command then moves the elbow back. The configuration written
+    (offset, position limit) is read back by bus_servo/get_state, and target_id re-addresses
+    a servo: the head pan (23) answers bus_servo/get_position as 30, not as 23, until it is
+    given 23 again."""
+    out = []
+    topic = "/ros_robot_controller/bus_servo/set_state"
+    t_head = motion.tol("ainex", "head joint")["absolute"]
+
+    def row(sid, **fields):
+        return dict({"present_id": [1, sid]},
+                    **{k: [1, *v] if isinstance(v, (list, tuple)) else [1, v]
+                       for k, v in fields.items()})
+
+    rb = Rosbridge("127.0.0.1", port)
+
+    def send(*rows, duration=0.0):
+        rb.publish(topic, {"duration": duration, "state": list(rows)})
+
+    def positions(ids):
+        reply = rb.call("/ros_robot_controller/bus_servo/get_position", {"id": ids}, timeout=20)
+        return {int(p["id"]): int(p["position"]) for p in reply.get("position") or []}
+
+    try:
+        rb.advertise(topic, "ros_robot_controller/SetBusServoState")
+        time.sleep(0.8)
+        before = positions([20, 24])
+        j0 = motion.readings(sim_port, "ainex")["joints"]
+        send(row(20, enable_torque=0), row(24, enable_torque=0))
+        time.sleep(0.5)
+        send(row(24, position=before[24] + 150), duration=0.3)
+        time.sleep(1.5)
+        j1 = motion.readings(sim_port, "ainex")["joints"]
+        for j in ("r_el_yaw", "head_tilt"):
+            if abs(j1[j]["effort"]) > 1e-9:
+                out.append(f"torque off: {j}'s actuator force is {j1[j]['effort']:.4f}, not 0")
+        swing = abs(j1["r_el_yaw"]["position"] - j0["r_el_yaw"]["position"])
+        if swing < 0.05:
+            out.append(f"torque off: the right elbow yaw moved {swing:.3f} rad under gravity "
+                       "in 2 s: not limp")
+        tilt = abs(j1["head_tilt"]["position"] - j0["head_tilt"]["position"])
+        if tilt > t_head:
+            out.append(f"torque off: a position command moved the unpowered head tilt "
+                       f"{tilt:.3f} rad")
+        send(row(20, enable_torque=1), row(24, enable_torque=1))
+        time.sleep(0.3)
+        send(row(20, position=before[20]), row(24, position=before[24]), duration=0.5)
+        err = motion.wait_joints(sim_port, "ainex", {"r_el_yaw": j0["r_el_yaw"]["position"]},
+                                 t_head, 4)
+        if err["r_el_yaw"] > t_head:
+            out.append(f"torque on: the right elbow yaw is {err['r_el_yaw']:.3f} rad off the "
+                       "position commanded after it")
+        # configuration, read back
+        send(row(23, offset=5, position_limit=[50, 950]))
+        time.sleep(0.5)
+        reply = rb.call("/ros_robot_controller/bus_servo/get_state",
+                        {"cmd": [{"id": 23, "get_offset": 1, "get_position_limit": 1}]},
+                        timeout=20)
+        out += typed(rb, "ainex", "service_response", "/ros_robot_controller/bus_servo/get_state",
+                     reply)
+        got = (reply.get("state") or [{}])[0]
+        if reply.get("success") is not True or list(got.get("offset") or []) != [5] or \
+                list(got.get("position_limit") or []) != [50, 950]:
+            out.append(f"bus_servo/get_state read back {reply} after set_state wrote offset 5 "
+                       "and position limit 50-950 to servo 23")
+        send(row(23, offset=0, position_limit=[0, 1000]))
+        # re-addressing
+        send(row(23, target_id=30))
+        time.sleep(0.5)
+        moved = positions([23, 30])
+        send(row(30, target_id=23))
+        time.sleep(0.5)
+        back = positions([23, 30])
+        if set(moved) != {30} or set(back) != {23}:
+            out.append(f"target_id: get_position answered ids {sorted(moved)} after 23 became "
+                       f"30 and {sorted(back)} after it became 23 again")
     finally:
         rb.close()
     return out
@@ -1095,11 +1322,9 @@ def usb_cam_theora_and_depth(port, sim_port) -> list:
 def usb_cam_first_frame(port, sim_port) -> list:
     """A new subscriber's first /usb_cam/image_raw, on the wire's own graph
     (simulator/tests/first_frame_probe_ros1.py), five subscribers in turn, none left out:
-    within five recorded periods (167 ms). The real usb_cam, capturing continuously, sends
-    the next captured frame (at most one period); the simulation renders the camera only
-    while it is listened to, which costs a new subscriber more (measured 36-48 ms when
-    subscribing again within seconds, up to about 150 ms after a long idle) -- the gap the
-    wire's docstring and README state."""
+    within three recorded periods (100 ms), the acceptance bounds' largest gap. usb_cam,
+    capturing continuously and publishing whether or not anyone subscribes (the record),
+    sends the next captured frame, at most one period after the subscriber connects."""
     import json
     import subprocess
 
@@ -1116,9 +1341,279 @@ def usb_cam_first_frame(port, sim_port) -> list:
     if not lines:
         return [f"first-frame probe failed: {res.stderr[-1000:]}"]
     lat = json.loads(lines[-1])["latency"]
-    bad = [x for x in lat if x is None or x > 5 * period]
-    return [f"/usb_cam/image_raw: first frames after {lat} s, over 5 periods "
-            f"({5 * period:.3f} s)"] if bad else []
+    bad = [x for x in lat if x is None or x > 3 * period]
+    return [f"/usb_cam/image_raw: first frames after {lat} s, over 3 periods "
+            f"({3 * period:.3f} s)"] if bad else []
+
+
+# ---------------------------------------------------------------- the reBot's watchdogs
+
+
+def watchdog_rows(iface) -> dict:
+    """{command name: watchdog row} of every recorded command with a watchdog
+    (`command.watchdog.present`, or a motion's own `watchdog.present`)."""
+    out = {}
+    for section in ("topics", "services", "actions"):
+        for r in wirecheck.served(iface.get(section)):
+            wd = (r.get("command") or {}).get("watchdog") or {}
+            if wd.get("present"):
+                out[r["name"]] = wd
+    for m in iface.get("motions") or []:
+        if (m.get("watchdog") or {}).get("present"):
+            out[m["command"]["name"]] = m["watchdog"]
+    return out
+
+
+def _mat_quat_xyzw(r: np.ndarray) -> list:
+    """A rotation matrix's quaternion as ROS orders it (x, y, z, w)."""
+    t = float(np.trace(r))
+    if t > 0:
+        s = 2.0 * math.sqrt(1.0 + t)
+        w, x, y, z = s / 4, (r[2, 1] - r[1, 2]) / s, (r[0, 2] - r[2, 0]) / s, (r[1, 0] - r[0, 1]) / s
+    else:
+        i = int(np.argmax(np.diag(r)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * math.sqrt(1.0 + r[i, i] - r[j, j] - r[k, k])
+        q = [0.0, 0.0, 0.0]
+        q[i] = s / 4
+        q[j] = (r[j, i] + r[i, j]) / s
+        q[k] = (r[k, i] + r[i, k]) / s
+        w = (r[k, j] - r[j, k]) / s
+        x, y, z = q
+    return [x, y, z, w]
+
+
+def rebot_ee_pose(sim_port) -> dict:
+    """Where gripper_end is now, in base_link, as a geometry_msgs/Pose: the frame
+    move_to_pose's target_pose is given in (ros2.yml: the SDK's end-effector frame in the
+    Pinocchio model's root frame), read off the simulated arm."""
+    bodies = motion.readings(sim_port, REBOT)["bodies"]
+    b, g = bodies["base_link"], bodies["gripper_end"]
+    rb_ = _quat_mat(*b["quat"])
+    p = rb_.T @ (np.asarray(g["pos"]) - np.asarray(b["pos"]))
+    x, y, z, w = _mat_quat_xyzw(rb_.T @ _quat_mat(*g["quat"]))
+    return {"position": {"x": float(p[0]), "y": float(p[1]), "z": float(p[2])},
+            "orientation": {"x": x, "y": y, "z": z, "w": w}}
+
+
+class ArmStatus:
+    """/rebotarm/arm_status as it comes: latched, published by the controller on each
+    change of state, stamped by the node's own clock (wall time: use_sim_time false)."""
+
+    def __init__(self, rb):
+        self.msgs = []
+        rb.subscribe("/rebotarm/arm_status", lambda m: self.msgs.append(m["msg"]))
+        time.sleep(1.0)
+
+    def interval(self, since: int, first: str, then: str):
+        """(stamp of the first `first` state after message `since`, seconds from it to
+        the next `then` state), None where either is missing."""
+        new = self.msgs[since:]
+        i = next((k for k, m in enumerate(new) if m.get("state_machine") == first), None)
+        if i is None:
+            return None, None
+        j = next((k for k, m in enumerate(new[i + 1:], i + 1)
+                  if m.get("state_machine") == then), None)
+        t0 = motion.stamp_of(new[i])
+        return t0, (None if j is None else motion.stamp_of(new[j]) - t0)
+
+
+#: the joint goal the reBot's move_to_pose checks use besides the arm example's point
+#: (Seeed's ready point with joint1 at 0.3): the same with joint2 at 0.9 -- gripper_end 5.5
+#: cm forward and down, pitched 0.15 rad more, every link clear of the scene and of the
+#: worktop objects around it on both default scenes (turning joint1 sweeps the gripper
+#: into the apple; raising the arm much further meets the scene on robocasa:1-1)
+REBOT_OTHER = {"joint2": 0.9}
+#: SDK safe_home (ros2.yml /rebotarm/safe_home: notes and watchdog method): the ramp's
+#: speed, rad/s (duration 2 max|q| / 0.5 s), and the waits around it -- the gripper close
+#: (up to 3 s, before) and the settle (up to 3 s, after); the ramp and the settle are
+#: skipped when max|q| < 0.01 rad
+SAFE_HOME_VEL = 0.5
+SAFE_HOME_GRIPPER_S = 3.0
+SAFE_HOME_SETTLE_S = 3.0
+#: how late, at most, a reply or status reaches the check after what it waited for
+SLACK_S = 0.25
+
+
+def rebot_points(rb, sim_port) -> tuple:
+    """(joints a, pose a, joints b, pose b, problems): the arm example's point and
+    REBOT_OTHER, each reached by a joint trajectory and its gripper_end pose read there; the
+    arm is left at a."""
+    ex = motion_row(wirecheck.interface(REBOT), "arm")["command"]["example"]["trajectory"]
+    qa = [float(v) for v in ex["points"][-1]["positions"]]
+    qb = [REBOT_OTHER.get(n, v) for n, v in zip(REBOT_ARM, qa)]
+    t_arm = motion.tol(REBOT, "arm joint final position")["absolute"]
+    poses, out = [], []
+    for q in (qb, qa):
+        rebot_follow(rb, q, 3)
+        err = motion.wait_joints(sim_port, REBOT, dict(zip(REBOT_ARM, q)), t_arm, 4)
+        if max(err.values()) > t_arm:
+            out.append(f"the joint trajectory to {q} did not get there: {err}")
+        motion.at_rest(sim_port, REBOT, REBOT_ARM)
+        poses.append(rebot_ee_pose(sim_port))
+    return qa, poses[1], qb, poses[0], out
+
+
+def rebot_move_to_pose(rb, status, pose, duration, timeout=30.0) -> tuple:
+    """(result, seconds from the goal's TRAJ_RUNNING status -- published once it is planned,
+    when its deadline starts -- to the IDLE status that ends it)."""
+    n = len(status.msgs)
+    res = rb.action("/rebotarm/move_to_pose", "rebotarm_msgs/action/MoveToPose",
+                    {"target_pose": pose, "duration": float(duration)}, timeout=timeout)
+    time.sleep(0.3)
+    return res, status.interval(n, "TRAJ_RUNNING", "IDLE")[1]
+
+
+def move_to_pose_problems(rb, res, took, duration: float, interval: float) -> list:
+    """A move_to_pose of `duration` s as recorded: succeeded ('move_to_traj accepted ...')
+    when its stream ended, not before the duration (the stream sleeps its way through it in
+    wall time) and before its deadline, duration + `interval` s of wall time after
+    TRAJ_RUNNING (the action polls every 20 ms)."""
+    out = typed(rb, REBOT, "action_result", "/rebotarm/move_to_pose", res)
+    values = res.get("values") or {}
+    if res.get("status") != SUCCEEDED or values.get("success") is not True or \
+            not str(values.get("message", "")).startswith("move_to_traj accepted"):
+        out.append(f"move_to_pose of {duration} s: {res}")
+    if took is None or not duration - 0.02 <= took <= duration + interval + 0.02:
+        out.append(f"move_to_pose of {duration} s: TRAJ_RUNNING to IDLE took "
+                   f"{took if took is None else round(took, 3)} s of wall time, recorded: "
+                   f"its stream's {duration} s, ending before its deadline at "
+                   f"{duration + interval} s")
+    return out
+
+
+#: the vendor bug a move_to_pose goal with duration <= 0 aborts with (ros2.yml
+#: /rebotarm/move_to_pose notes): the pinned SDK calls pinocchio's SE3.translation, a
+#: property, as a method
+NO_DURATION_ERROR = "'numpy.ndarray' object is not callable"
+
+
+def move_to_pose_without_duration(rb, status, sim_port, pose, q, t_arm) -> list:
+    """A move_to_pose goal with duration 0, as recorded: it aborts at once with the vendor
+    bug's message, no stream started -- the arm stays where it is (at `q`) -- and the state
+    machine goes back to IDLE."""
+    out = []
+    n = len(status.msgs)
+    t0 = time.monotonic()
+    res = rb.action("/rebotarm/move_to_pose", "rebotarm_msgs/action/MoveToPose",
+                    {"target_pose": pose, "duration": 0.0}, timeout=30)
+    took = time.monotonic() - t0
+    out += typed(rb, REBOT, "action_result", "/rebotarm/move_to_pose", res)
+    values = res.get("values") or {}
+    if res.get("status") != ABORTED or values.get("success") is not False or \
+            NO_DURATION_ERROR not in str(values.get("message", "")):
+        out.append(f"move_to_pose of 0 s: {res}, recorded: aborted at once with "
+                   f"{NO_DURATION_ERROR!r}")
+    if took > 2.0:
+        out.append(f"move_to_pose of 0 s answered after {took:.2f} s, recorded: at once")
+    time.sleep(0.5)
+    err = motion.wait_joints(sim_port, REBOT, dict(zip(REBOT_ARM, q)), t_arm, 2)
+    if max(err.values()) > t_arm:
+        out.append(f"move_to_pose of 0 s moved the arm: joints off by {err}")
+    states = [m.get("state_machine") for m in status.msgs[n:]]
+    last = (status.msgs[-1] if status.msgs else {}).get("state_machine")
+    if last != "IDLE":
+        out.append(f"move_to_pose of 0 s: arm_status went {states}, recorded: back to IDLE")
+    return out
+
+
+def safe_home_bound(sim_port, iface) -> tuple:
+    """(the ramp's s, the most the reply may take, s) for a safe_home from the arm's pose
+    now: the ramp 2 max|q| / 0.5 s, cut at the recorded watchdog interval (15 s), with the
+    gripper close and settle waits around it (ros2.yml /rebotarm/safe_home); at home
+    (max|q| < 0.01 rad) the ramp and the settle are skipped, the gripper close alone."""
+    j = motion.joints(sim_port, REBOT)
+    biggest = max(abs(j[n]) for n in REBOT_ARM)
+    if biggest < 0.01:
+        return 0.0, SAFE_HOME_GRIPPER_S + SLACK_S
+    ramp = 2.0 * biggest / SAFE_HOME_VEL
+    interval = float(watchdog_rows(iface)["/rebotarm/safe_home"]["interval_s"])
+    return ramp, SAFE_HOME_GRIPPER_S + min(ramp, interval) + SAFE_HOME_SETTLE_S + SLACK_S
+
+
+def safe_home_problems(rb, status, sim_port, iface, real_time=True) -> list:
+    """safe_home answers success 'safe_home complete' within its bound in wall time (and,
+    while the simulation runs in real time, not before its ramp has been streamed), then
+    reports IDLE with the arm enabled; with `real_time`, every arm joint is at 0 within the
+    recorded tolerance and the gripper closed."""
+    out = []
+    ramp, most = safe_home_bound(sim_port, iface)
+    n = len(status.msgs)
+    t0 = time.monotonic()
+    reply = rb.call("/rebotarm/safe_home", {}, timeout=most + 30)
+    took = time.monotonic() - t0
+    out += typed(rb, REBOT, "service_response", "/rebotarm/safe_home", reply)
+    if reply.get("success") is not True or reply.get("message") != "safe_home complete":
+        out.append(f"/rebotarm/safe_home answered {reply}")
+    if took > most or (real_time and took < ramp - 0.05):
+        out.append(f"/rebotarm/safe_home answered after {took:.2f} s: its ramp is {ramp:.2f} s "
+                   f"and the record bounds the reply by {most:.2f} s of wall time")
+    time.sleep(0.3)
+    last = (status.msgs[n:] or [None])[-1]
+    if last is None or last.get("state_machine") != "IDLE" or last.get("enabled") is not True:
+        out.append(f"/rebotarm/arm_status after safe_home: {last}, recorded IDLE with the "
+                   "arm enabled")
+    else:
+        out += typed(rb, REBOT, "message", "/rebotarm/arm_status", last)
+    if real_time:
+        t_arm = motion.tol(REBOT, "arm joint final position")["absolute"]
+        t_grip = motion.tol(REBOT, "gripper motor final position")["absolute"]
+        err = motion.wait_joints(sim_port, REBOT, dict.fromkeys(REBOT_ARM, 0.0), t_arm, 4)
+        if max(err.values()) > t_arm:
+            out.append(f"after safe_home the arm is off home: {err}")
+        motor = rebot_motor(motion.joints(sim_port, REBOT))
+        if abs(motor) > t_grip:
+            out.append(f"after safe_home the gripper motor is at {motor:.3f} rad, not closed")
+    return out
+
+
+def rebot_move_to_pose_and_safe_home(port, sim_port) -> list:
+    """The recorded behaviour of the reBot's two commands under a watchdog (ros2.yml
+    `command.watchdog.present`), in normal operation:
+
+    * move_to_pose with a duration plans its gripper_end pose and streams it over the
+      duration in wall time: it succeeds when the stream ends -- by the stamps of
+      /rebotarm/arm_status (the node's clock), TRAJ_RUNNING, published once the goal is
+      planned, when its deadline starts, to IDLE takes at least the duration and less than
+      its deadline, duration + interval_s (2 s) -- and the joints settle at the goal's
+      within the recorded arm joint tolerance (the goal is the gripper_end pose of a joint
+      point; the IK, seeded on its branch, comes back to that point); a goal and back; a
+      goal with duration 0 aborts at once with the vendor bug's message, the arm unmoved,
+      back to IDLE;
+    * safe_home ramps every joint to 0 at 0.5 rad/s, streamed in wall time under its 15 s
+      deadline, and answers success within the record's bound (the ramp, the gripper close
+      and the settle wait), the arm home, enabled and IDLE, the gripper closed; at home it
+      answers at once (no ramp).
+
+    Neither deadline fires on a command the interface accepts: move_to_pose's only when a
+    stream runs 2 s over its duration -- a goal with duration <= 0 aborts before its
+    deadline starts, the pinned SDK's planning calling pinocchio's SE3.translation, a
+    property, as a method -- and safe_home's only for a joint beyond 3.75 rad, outside every
+    URDF range, which the model keeps as its joint stops (`rebot_limits`).
+
+    Physical figures are claimed only while the simulation ran in real time."""
+    out = []
+    iface = wirecheck.interface(REBOT)
+    interval = float(watchdog_rows(iface)["/rebotarm/move_to_pose"]["interval_s"])
+    t_arm = motion.tol(REBOT, "arm joint final position")["absolute"]
+    t0 = time.time()
+    rb = Rosbridge("127.0.0.1", port)
+    try:
+        status = ArmStatus(rb)
+        qa, pose_a, qb, pose_b, out = rebot_points(rb, sim_port)
+        for pose, q, duration in ((pose_b, qb, 2.0), (pose_a, qa, 1.0)):
+            res, took = rebot_move_to_pose(rb, status, pose, duration)
+            out += move_to_pose_problems(rb, res, took, duration, interval)
+            err = motion.wait_joints(sim_port, REBOT, dict(zip(REBOT_ARM, q)), t_arm, 4)
+            if max(err.values()) > t_arm:
+                out.append(f"move_to_pose to the gripper_end pose of {q}: joints off by {err}")
+        out += move_to_pose_without_duration(rb, status, sim_port, pose_b, qa, t_arm)
+        # safe_home from there, then at home
+        out += safe_home_problems(rb, status, sim_port, iface)
+        out += safe_home_problems(rb, status, sim_port, iface)
+    finally:
+        rb.close()
+    return out + real_time_problems(sim_port, t0)
 
 
 def checks(*fns):
@@ -1126,13 +1621,15 @@ def checks(*fns):
     return lambda port, sim_port: [p for fn in fns for p in fn(port, sim_port)]
 
 
-BEHAVIOUR_CHECKS = {"ainex": checks(ainex_app_nodes, usb_cam_calibration("ainex")),
+BEHAVIOUR_CHECKS = {"ainex": checks(ainex_app_nodes, ainex_joystick_control, ainex_servo_state,
+                                    usb_cam_calibration("ainex")),
                     "myagv": usb_cam_calibration("myagv"),
                     "rosmaster_x3_plus": checks(rosmaster_camera_services,
                                                   usb_cam_calibration("rosmaster_x3_plus",
                                                                       "/usb_cam/image_raw"),
                                                   usb_cam_compressed, usb_cam_theora_and_depth,
-                                                  usb_cam_first_frame)}
+                                                  usb_cam_first_frame),
+                    REBOT: rebot_move_to_pose_and_safe_home}
 
 
 def test_recorded_behaviours(robot):
@@ -1242,14 +1739,82 @@ def _lidar_tolerance(rid):
 EXACT_RANGE = {"absolute": 0.001}
 
 
+#: The lidars whose robot specification derives their /scan from the YDLidar SDK's
+#: fixed-size path (sensors.lidars[].notes): each cell holds whichever node of the revolution
+#: falls in it, not a ray of its own (`ydlidar_fixed_size`).
+FIXED_SIZE_LIDARS = {"rosmaster_x3_plus"}
+
+
+def ydlidar_fixed_size(iface: dict, lid: dict) -> dict:
+    """The /scan geometry the robot specification derives for a YDLidar on the SDK's
+    fixed-size path (resolution_fixed; the ROSMASTER's sensors.lidars[ydlidar_4ros] notes
+    and /scan row), from the driver's recorded sample_rate (kHz) and frequency (Hz): fixed
+    size int(rate / (frequency - 0.1)), angle_increment 2 pi / (fixed size - 1), ranges
+    int((angle_max - angle_min) / angle_increment + 1) cells, the node at angle a in cell
+    ceil((a - angle_min) / angle_increment) -- cell c spans angle_min + (c - 1) and
+    angle_min + c increments --, rate / frequency nodes a revolution, evenly spaced at a phase
+    in no source; time_increment 1 / rate and scan_time (rate / frequency - 1) / rate.
+    `empty` is the most cells no node reaches: nodes a 1 / (rate / frequency) turn apart,
+    wider than a cell, fill at least floor((cells - 1) angle_increment / spacing) of them."""
+    node = next(t for t in iface["topics"] if t["name"] == lid["topic"])["nodes"][0]
+    value = {p["name"]: p.get("value") for p in iface.get("parameters") or []}
+    rate = 1000.0 * float(value[f"{node}/sample_rate"])
+    freq = float(value[f"{node}/frequency"])
+    inc = 2 * math.pi / (int(rate / (freq - 0.1)) - 1)
+    cells = int((float(lid["angle_max"]) - float(lid["angle_min"])) / inc + 1)
+    per_rev = rate / freq
+    spacing = 2 * math.pi / per_rev
+    return {"angle_increment": inc, "cells": cells, "time_increment": 1.0 / rate,
+            "scan_time": (per_rev - 1) / rate,
+            "empty": cells - math.floor((cells - 1) * inc / spacing)}
+
+
+def fixed_size_cell_problems(got, ends, ignored, tol):
+    """The wire's cells `got` (inf where there is no return) on the fixed-size path against
+    the ray cast at each cell's two ends `ends` (one more ray than cells; inf where the world
+    has no return), whatever the nodes' phase: a cell with a return has one at an end at
+    least and lies between its ends' ranges, within `tol(range)`; none in an ignored cell.
+    Where one end has no return (an edge of what the world returns), the other end's surface
+    is carried on across the cell, extrapolated from the ray beyond that end. Returns the
+    cells that differ, [(cell, wire, lower end, upper end)], and the cells with no return
+    though both ends have one (the cells no node reached)."""
+    bad, holes = [], []
+    for c, r in enumerate(got):
+        e = [x for x in (ends[c], ends[c + 1]) if np.isfinite(x)]
+        if not np.isfinite(r):
+            if len(e) == 2 and not ignored[c]:
+                holes.append(c)
+            continue
+        if len(e) == 1:
+            if np.isfinite(ends[c]):
+                beyond = ends[c - 1] if c > 0 else math.inf
+            else:
+                beyond = ends[c + 2] if c + 2 < len(ends) else math.inf
+            if np.isfinite(beyond):
+                e.append(2 * e[0] - beyond)
+        if ignored[c] or not e or not min(e) - tol(min(e)) <= r <= max(e) + tol(max(e)):
+            bad.append((c, r, ends[c], ends[c + 1]))
+    return bad, holes
+
+
 def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
     """The wire's scan against the simulation's own ray cast from the lidar's site, taken
     at the nearest instant: every return within the recorded range tolerance, and no
     return where the world has none or none where it has one (outside the driver's
-    recorded ignore_array sectors)."""
+    recorded ignore_array sectors). A lidar on the SDK's fixed-size path
+    (`FIXED_SIZE_LIDARS`) has the derived angle_increment, time_increment and scan_time, and
+    each cell is judged against the ray cast at its two ends (`fixed_size_cell_problems`):
+    a cell no node reached may hold none, as many as the record's derivation leaves."""
     topic = lid["topic"]
     wire, sim = [], []
     rb.subscribe(topic, lambda m: wire.append(m["msg"]))
+    fixed = ydlidar_fixed_size(iface, lid) if rid in FIXED_SIZE_LIDARS else None
+    n = int(lid["samples"])
+    if fixed is None:
+        fan = (float(lid["angle_min"]), float(lid["angle_max"]), n)    # one ray per cell
+    else:
+        inc = fixed["angle_increment"]                                 # each cell's ends
+        fan = (float(lid["angle_min"]) - inc, float(lid["angle_min"]) + (n - 1) * inc, n + 1)
 
     def on_event(h, payload):
         if h.get("event") == "sample" and payload:
@@ -1257,9 +1822,9 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
     c = protocol.Client("127.0.0.1", sim_port, on_event=on_event)
     try:
         c.call("subscribe", robot=rid, stream="lidar", rate=float(lid["scan_rate"]),
-               site=lid["frame_id"].lstrip("/"), angle_min=float(lid["angle_min"]),
-               angle_max=float(lid["angle_max"]), samples=int(lid["samples"]),
-               range_min=float(lid["range_min"]), range_max=float(lid["range_max"]))
+               site=lid["frame_id"].lstrip("/"), angle_min=fan[0], angle_max=fan[1],
+               samples=fan[2], range_min=float(lid["range_min"]),
+               range_max=float(lid["range_max"]))
         time.sleep(2.0)
     finally:
         c.close()
@@ -1269,15 +1834,17 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
     s, stamp, ref = min(((s, *x) for s in wire for x in sim),
                         key=lambda p: abs(motion.stamp_of(p[0]) - p[1]))
     out = []
-    n = int(lid["samples"])
     if len(s["ranges"]) != n:
         return [f"{topic}: {len(s['ranges'])} samples, recorded {n}"]
     if abs(s["angle_min"] - lid["angle_min"]) > 1e-4:
         out.append(f"{topic}: angle_min {s['angle_min']}")
     lo, hi = float(lid["range_min"]), float(lid["range_max"])
     got = np.array([math.inf if r is None else float(r) for r in s["ranges"]])
-    ang = np.degrees(float(lid["angle_min"]) + np.arange(n) * (
-        (float(lid["angle_max"]) - float(lid["angle_min"])) / max(n - 1, 1)))
+    if fixed is None:
+        ang = np.degrees(float(lid["angle_min"]) + np.arange(n) * (
+            (float(lid["angle_max"]) - float(lid["angle_min"])) / max(n - 1, 1)))
+    else:
+        ang = np.degrees(float(lid["angle_min"]) + np.arange(n) * fixed["angle_increment"])
     node = next(t for t in iface["topics"] if t["name"] == topic)["nodes"][0]
     ign = str(next((p.get("value") for p in iface.get("parameters") or []
                     if p["name"] == f"{node}/ignore_array"), "") or "")
@@ -1286,19 +1853,36 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
     for a, b in zip(vals[0::2], vals[1::2]):
         ignored |= (ang >= a) & (ang <= b)
     have = np.isfinite(got) & (got >= lo) & (got <= hi)
-    world = np.isfinite(ref) & ~ignored
     bands = _lidar_tolerance(rid)
-    bad = []
-    for i in np.nonzero(have | world)[0]:
-        if have[i] != world[i]:
-            bad.append((i, got[i], ref[i]))
-            continue
-        t = next((t for a, b, t in bands if a <= ref[i] <= b), EXACT_RANGE)
-        if abs(got[i] - ref[i]) > max(t.get("absolute", 0.0), ref[i] * t.get("relative", 0.0)):
-            bad.append((i, got[i], ref[i]))
-    if bad:
-        out.append(f"{topic}: {len(bad)} of {n} rays differ from the simulation's ray cast "
-                   f"(index, wire, world): {bad[:5]}")
+
+    def tol(r):
+        t = next((t for a, b, t in bands if a <= r <= b), EXACT_RANGE)
+        return max(t.get("absolute", 0.0), r * t.get("relative", 0.0))
+    if fixed is None:
+        world = np.isfinite(ref) & ~ignored
+        bad = []
+        for i in np.nonzero(have | world)[0]:
+            if have[i] != world[i]:
+                bad.append((i, got[i], ref[i]))
+                continue
+            if abs(got[i] - ref[i]) > tol(ref[i]):
+                bad.append((i, got[i], ref[i]))
+        if bad:
+            out.append(f"{topic}: {len(bad)} of {n} rays differ from the simulation's ray cast "
+                       f"(index, wire, world): {bad[:5]}")
+    else:
+        for f in ("angle_increment", "time_increment", "scan_time"):
+            if not math.isclose(float(s[f]), fixed[f], rel_tol=1e-6):
+                out.append(f"{topic}: {f} {s[f]}, the record derives {fixed[f]}")
+        if fixed["cells"] != n:
+            out.append(f"{topic}: the record derives {fixed['cells']} cells, records {n}")
+        bad, holes = fixed_size_cell_problems(np.where(have, got, math.inf), ref, ignored, tol)
+        if bad:
+            out.append(f"{topic}: {len(bad)} of {n} cells differ from the simulation's ray cast "
+                       f"at their ends (cell, wire, world at its ends): {bad[:5]}")
+        if len(holes) > fixed["empty"]:
+            out.append(f"{topic}: {len(holes)} cells without a return between two that the "
+                       f"world has, more than the {fixed['empty']} no node reaches: {holes[:10]}")
     if have.sum() < 0.3 * n:
         out.append(f"{topic}: only {int(have.sum())} valid ranges")
     # the recorded intensities: the valid value at each reported range, the invalid one
@@ -1363,6 +1947,172 @@ def test_sensors(robot):
     assert problems == []
 
 
+# ---------------------------------------------------------------- overruns
+
+
+class Overrun:
+    """The simulation unable to keep up with real time, as on a host with no CPU to spare
+    for it: its process is held stopped (SIGSTOP) for `stop_s` of every `stop_s + run_s`
+    (SIGCONT), so its physics loop lets simulated time fall behind (world.py: it catches up
+    for at most 0.05 s of wall time and lets a backlog over 0.25 s go) and its real-time
+    factor drops below 0.90 -- to about 0.4-0.5 on the default scenes, whose physics runs
+    at 2-7 times real time. Nothing of the simulator is changed for it; the wire's
+    container runs on."""
+
+    def __init__(self, pid: int, stop_s: float = 1.0, run_s: float = 0.5):
+        import threading
+
+        self.pid, self.stop_s, self.run_s = pid, stop_s, run_s
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self.t0 = self.t1 = None
+
+    def _signal(self, sig) -> None:
+        import os
+
+        try:
+            os.kill(self.pid, sig)
+        except ProcessLookupError:
+            self._done.set()
+
+    def _run(self):
+        import signal
+
+        try:
+            while not self._done.is_set():
+                self._signal(signal.SIGSTOP)
+                self._done.wait(self.stop_s)
+                self._signal(signal.SIGCONT)
+                self._done.wait(self.run_s)
+        finally:
+            self._signal(signal.SIGCONT)
+
+    def __enter__(self):
+        self.t0 = time.time()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        import signal
+
+        self._done.set()
+        self._thread.join(5)
+        self._signal(signal.SIGCONT)
+        self.t1 = time.time()
+
+
+def simulation_pid(sim_port: int) -> int:
+    """The process of the simulation serving `sim_port` (`simulation.py`, which
+    `kitchen.sh start` ends up executing)."""
+    import subprocess
+
+    out = subprocess.run(["pgrep", "-f", f"simulation.py .*--sim-port {sim_port}( |$)"],
+                         stdout=subprocess.PIPE, text=True).stdout.split()
+    assert len(out) == 1, f"simulation processes on port {sim_port}: {out}"
+    return int(out[0])
+
+
+def rtf_windows(sim_port, since: float) -> list:
+    c = protocol.Client("127.0.0.1", sim_port)
+    try:
+        return c.call("rtf", since=since)["windows"]
+    finally:
+        c.close()
+
+
+def wait_window(sim_port, start: float, timeout: float, good=None):
+    """The first completed real-time-factor window starting at or after `start` (with an
+    RTF of at least 0.90 when `good`, below it when `good` is False), within `timeout` s."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for w in rtf_windows(sim_port, start):
+            if w[0] >= start and (good is None or (w[2] >= 0.90) == good):
+                return w
+        time.sleep(1.0)
+    return None
+
+
+def rebot_watchdogs_in_overrun(robot) -> list:
+    """The reBot's recorded deadlines with the simulation unable to keep up (`Overrun`).
+    The vendor node times its streams and deadlines in wall time (time.sleep and
+    time.monotonic, ros2.yml watchdog sources), as simulator spec §3 Timing requires of
+    watchdog deadlines when execution cannot keep up: a move_to_pose still succeeds when
+    its stream ends, after its duration and before its deadline in wall time, however far
+    the simulated arm lags, and safe_home still answers within its bound in wall time.
+    Once the simulation keeps up again the arm holds home."""
+    out = []
+    iface = wirecheck.interface(REBOT)
+    interval = float(watchdog_rows(iface)["/rebotarm/move_to_pose"]["interval_s"])
+    t_arm = motion.tol(REBOT, "arm joint final position")["absolute"]
+    rb = Rosbridge("127.0.0.1", robot.port)
+    try:
+        status = ArmStatus(rb)
+        qa, pose_a, qb, pose_b, out = rebot_points(rb, robot.sim_port)
+        warned = len(rtf_warnings(robot.sim.log))
+        with Overrun(simulation_pid(robot.sim_port)) as ov:
+            time.sleep(2.0)
+            for pose, duration in ((pose_b, 2.0), (pose_a, 1.5)):
+                res, took = rebot_move_to_pose(rb, status, pose, duration)
+                out += move_to_pose_problems(rb, res, took, duration, interval)
+            out += safe_home_problems(rb, status, robot.sim_port, iface, real_time=False)
+            # long enough for a whole real-time-factor window inside it
+            if wait_window(robot.sim_port, ov.t0, 40.0) is None:
+                out.append("no real-time-factor window completed during the overrun")
+        out += overrun_diagnostics(robot, ov, len(rtf_warnings(robot.sim.log)) - warned)
+        # once the simulation keeps up again, the arm holds home
+        if wait_window(robot.sim_port, ov.t1, 60.0, good=True) is None:
+            out.append("the simulation did not run in real time again within 60 s of the overrun")
+        err = motion.wait_joints(robot.sim_port, REBOT, dict.fromkeys(REBOT_ARM, 0.0), t_arm, 4)
+        if max(err.values()) > t_arm:
+            out.append(f"after the overrun the arm does not hold home: {err}")
+    finally:
+        rb.close()
+    return out
+
+
+def rtf_warnings(log) -> list:
+    """The simulation's real-time-factor warnings (its standard error, in its log)."""
+    return [l for l in log.read_text().splitlines()
+            if l.startswith("warning: real-time factor") and "below 0.90" in l]
+
+
+def overrun_diagnostics(robot, ov, warned: int) -> list:
+    """Spec §3 Timing during an overrun: every real-time-factor window inside it is below
+    0.90, so the `rtf` answer a check reads claims nothing for it, and the simulation
+    process warned on its standard error (`warned` new warnings in its log) for each."""
+    out = []
+    inside = [w for w in rtf_windows(robot.sim_port, ov.t0) if w[0] >= ov.t0 and w[1] <= ov.t1]
+    if not inside or any(w[2] >= 0.90 for w in inside):
+        out.append(f"real-time-factor windows inside the overrun: {inside}, all below 0.90 "
+                   "expected")
+    if warned < len(inside):
+        out.append(f"{len(inside)} windows below 0.90 during the overrun but {warned} "
+                   "warnings in the simulation's log")
+    return out
+
+
+#: The overrun checks of each robot's recorded command watchdogs, by the commands each
+#: covers; a recorded watchdog no check covers fails test_watchdogs_during_overrun.
+OVERRUN_CHECKS = {REBOT: {("/rebotarm/move_to_pose", "/rebotarm/safe_home"):
+                          rebot_watchdogs_in_overrun}}
+
+
+def test_watchdogs_during_overrun(robot):
+    """Spec §5 Motion and timing: the specified watchdog and diagnostic behaviour during
+    overruns -- each recorded command watchdog keeps its deadline in wall time while the
+    simulation runs below real time, and the simulation says so (`overrun_diagnostics`).
+    A robot whose record has no command watchdog has none to keep."""
+    rows = watchdog_rows(wirecheck.interface(robot.robot))
+    if not rows:
+        pytest.skip(f"{robot.robot} records no command watchdog")
+    checks = OVERRUN_CHECKS.get(robot.robot, {})
+    covered = {n for names in checks for n in names}
+    problems = [f"no overrun check of the recorded watchdog of {n}" for n in rows if n not in covered]
+    for check in checks.values():
+        problems += check(robot)
+    assert problems == []
+
+
 # ---------------------------------------------------------------- limits (keep last)
 
 
@@ -1408,9 +2158,61 @@ def rebot_limits(robot, iface) -> list:
     return out
 
 
+def _rosmaster_reach_s(rb, sim_port, msg, joint, start, goal, timeout=8.0) -> float:
+    """Seconds from publishing the ArmJoint `msg` until `joint` is 95% of the way from
+    `start` to `goal` (rad)."""
+    t0 = time.monotonic()
+    rb.publish("/TargetAngle", msg)
+    while time.monotonic() - t0 < timeout:
+        q = motion.joints(sim_port, "rosmaster_x3_plus")[joint]
+        if (q - start) / (goal - start) >= 0.95:
+            return time.monotonic() - t0
+        time.sleep(0.02)
+    return math.inf
+
+
+def rosmaster_run_times(rb, sim_port, iface) -> list:
+    """A run_time beyond its recorded maximum (arm and gripper rows: 2000 ms) is clamped to
+    it, as the library does: a move sent with `beyond` the maximum reaches its angle as soon
+    as the same move sent with the maximum itself -- the array form on servo 2, the
+    single-servo form on the gripper (servo 6)."""
+    out = []
+    home = {"id": 0, "angle": 0.0, "joints": [90] * 6, "run_time": 1000}
+    cases = (("arm", "arm_joint2", 1, {"id": 0, "angle": 0.0, "joints": [90, 130, 90, 90, 90, 90]}),
+             ("gripper", "grip_joint", 5, {"id": 6, "angle": 146.0, "joints": []}))
+    for mid, joint, i, msg in cases:
+        hi = float(next(f for f in limited(motion_row(iface, mid))
+                        if f["field"] == "run_time")["max"])
+        start = servo_to_rad(i, 90)
+        goal = servo_to_rad(i, msg["angle"] if msg["joints"] == [] else msg["joints"][i])
+        took = {}
+        for run_time in (int(hi), int(motion.beyond(hi))):
+            rb.publish("/TargetAngle", home)
+            motion.wait_joints(sim_port, "rosmaster_x3_plus", {joint: start}, 0.01, 4)
+            motion.at_rest(sim_port, "rosmaster_x3_plus", [joint])
+            took[run_time] = _rosmaster_reach_s(rb, sim_port, dict(msg, run_time=run_time),
+                                                joint, start, goal)
+        (at_max, ref), (past, got) = sorted(took.items())
+        if not abs(got - ref) < 0.3:
+            out.append(f"{mid}: run_time {past} ms reached its angle after {got:.2f} s, "
+                       f"{at_max} ms after {ref:.2f} s: not clamped to the recorded {hi:.0f} ms")
+    rb.publish("/TargetAngle", home)
+    time.sleep(1.5)
+    return out
+
+
+def servo_to_rad(i: int, deg: float) -> float:
+    """The URDF angle of ROSMASTER servo `i` (0-5) at `deg` (ros.yml: servo 90 = joint zero;
+    the gripper's 30..180 deg is grip_joint -pi/2..0)."""
+    if i == 5:
+        return math.radians((deg - 30) * 90 / 150 - 90)
+    return math.radians(deg - 90)
+
+
 def rosmaster_limits(robot, iface) -> list:
     """An ArmJoint array with one servo beyond its recorded maximum: the library ignores
-    the whole array, as recorded, so no joint moves."""
+    the whole array, as recorded, so no joint moves; and a run_time beyond its recorded
+    maximum is clamped to it (`rosmaster_run_times`)."""
     out = []
     t_arm = motion.tol("rosmaster_x3_plus", "arm joint")["absolute"]
     rb = Rosbridge("127.0.0.1", robot.port)
@@ -1421,7 +2223,7 @@ def rosmaster_limits(robot, iface) -> list:
             for f in limited(row):
                 m = re.match(r"joints\[(\d+)(?:\.\.(\d+))?\]", f["field"])
                 if m is None:
-                    continue   # the single-servo form and run_time
+                    continue   # the single-servo form, and run_time (below)
                 for i in range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1):
                     servo = [90] * 6
                     servo[i] = int(motion.beyond(float(f["max"])))
@@ -1434,6 +2236,7 @@ def rosmaster_limits(robot, iface) -> list:
                     if max(moved.values()) > t_arm:
                         out.append(f"joints {servo} (servo {i + 1} past its maximum "
                                    f"{f['max']}) moved the arm: {moved}")
+        out += rosmaster_run_times(rb, robot.sim_port, iface)
     finally:
         rb.close()
     return out
@@ -1456,7 +2259,9 @@ def ainex_limits(robot, iface) -> list:
             rb.advertise(topic, row["command"]["type"])
             time.sleep(0.8)
             rb.publish(topic, {"position": motion.beyond(hi), "duration": 0.5})
-            peak = motion.peak_joint(sim_port, "ainex", joint, 2.0)
+            # the controller's angle: the URDF reading times the recorded direction
+            peak = motion.peak_joint(sim_port, "ainex", joint, 2.0,
+                                     motion.joint_directions("ainex")[joint])
             if peak > hi + t_head:
                 out.append(f"{joint} reached {peak:.3f} rad, recorded maximum {hi}")
             rb.publish(topic, {"position": 0.0, "duration": 0.5})

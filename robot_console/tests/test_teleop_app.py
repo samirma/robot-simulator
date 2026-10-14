@@ -5,6 +5,7 @@ focus events into SDL's queue; subprocess tests cover signals, connection loss, 
 refusals of the real ``python -m robot_console.teleop`` entry point.
 """
 
+import io
 import os
 import signal
 import subprocess
@@ -14,9 +15,10 @@ import time
 import pygame as pg
 import pytest
 
+from robot_console.camera import IR_NOTE
 from robot_console.profiles import load
 from robot_console.rosbridge import Rosbridge, TransportError
-from robot_console.teleop import TeleopApp
+from robot_console.teleop import HELP, TeleopApp, card_notes
 from wirespec import merge, wire_spec
 
 MOBILE = ["myagv", "ainex", "rosmaster_x3_plus"]
@@ -159,7 +161,7 @@ def test_cameras_show_live_then_stale_in_the_window(fake):
     """Console spec §2.3 in teleop: the profile camera is live while frames arrive and turns stale
     (its frame no longer drawn as live) once they stop."""
     p = load("myagv")
-    srv = fake(wire_spec(p))
+    srv = fake(wire_spec(p, include_optional=True))         # with the camera boot
     topic = p.cameras[0].topic
     seen = {}
     script = Script([(90, [down(pg.K_ESCAPE)])])
@@ -193,6 +195,87 @@ def test_x3_teleop_streams_every_camera_at_its_rate_cap(fake):
     tied = [o for o in srv.ops_of("subscribe") if o["id"] in subs and o["topic"] in {c.topic for c in p.cameras}]
     assert sorted((o["topic"], o["throttle_rate"], o["queue_length"]) for o in tied) == sorted(
         (c.topic, c.throttle_ms(), 1) for c in p.cameras)
+
+
+class FontRecorder:
+    """Stands in for a pygame font: renders through it and records every text drawn with it."""
+
+    def __init__(self, font):
+        self.font, self.texts, self.widths = font, [], []
+
+    def render(self, text, *args):
+        self.texts.append(text)
+        self.widths.append(self.font.size(text)[0])
+        return self.font.render(text, *args)
+
+    def size(self, text):
+        return self.font.size(text)
+
+
+@pytest.mark.parametrize("pid", ["rosmaster_x3_plus", "ainex"])
+def test_camera_cards_show_their_caption_and_the_infrared_note(fake, pid):
+    """Console spec §2.3 in teleop (both entry points): a camera's caption is shown on its card, and an infrared
+    camera's card says how its grey levels are drawn, as the page's card does: the ROSMASTER's depth and infrared
+    captions and its infrared note, the AiNex's rectified stream's caption. Each note is wrapped to its tile."""
+    p = load(pid)
+    srv = fake(wire_spec(p, include_optional=True))
+    rec = {}
+    script = Script([(30, [down(pg.K_ESCAPE)])])
+    app = TeleopApp(srv.url, p, None, events=script, max_seconds=30)
+
+    def record():
+        rec["font"] = app.small = FontRecorder(app.small)
+    script.hooks = {20: record}
+    assert app.run() == 0
+    texts = rec["font"].texts
+    drawn = " ".join(texts)
+    captioned = {c.topic: c.caption for c in p.cameras if c.caption}
+    want = {"rosmaster_x3_plus": {"/camera/depth/image_raw", "/camera/ir/image_raw"},
+            "ainex": {"/camera/image_rect_color"}}[pid]
+    assert want <= set(captioned), captioned
+    for topic, caption in captioned.items():
+        assert caption in drawn, (topic, caption)
+    streams = app.cams.streams
+    for c in p.cameras:
+        notes = card_notes(streams[c.topic].spec)
+        assert notes == [x for x in (c.caption, IR_NOTE if c.kind == "ir" else "") if x], (c.topic, notes)
+    irs = [c for c in p.cameras if c.kind == "ir"]
+    assert [c.topic for c in irs] == (["/camera/ir/image_raw"] if pid == "rosmaster_x3_plus" else [])
+    assert (IR_NOTE in drawn) == bool(irs)
+    assert IR_NOTE in open(os.path.join(CONSOLE, "src", "robot_console", "web", "console.js")).read()   # the page's
+    tile = 1000 // (1 if len(streams) == 1 else 2) - 16
+    assert texts and max(rec["font"].widths) <= tile
+
+
+def test_each_camera_is_stopped_and_started_again_with_its_key(fake):
+    """Console spec §2.3, §4 in teleop: every camera is on without a key; key n stops the n-th stream shown (its tile
+    is labelled [n]): it is unsubscribed and OFF, its age no longer shown; the same key starts it again at its cap.
+    The camera keys are not motion keys: they send nothing to the robot."""
+    p = load("rosmaster_x3_plus")
+    srv = fake(wire_spec(p, include_optional=True))
+    depth = p.cameras[1]                                     # the second stream shown: key 2
+    seen = {}
+    script = Script([(36, [down(pg.K_2), up(pg.K_2)]), (61, [down(pg.K_2), up(pg.K_2)]), (130, [down(pg.K_ESCAPE)])])
+    log = io.StringIO()
+    app = TeleopApp(srv.url, p, None, events=script, max_seconds=30, err=log)
+
+    def look(step):
+        seen[step] = {t: (s.state(), s.status_text(), s.sid) for t, s in app.cams.streams.items()}
+    script.hooks = {35: lambda: look(35), 60: lambda: look(60), 129: lambda: look(129)}
+    assert app.run() == 0
+    assert list(app.cams.streams)[1] == depth.topic
+    assert seen[35][depth.topic][0] == "live", seen[35]
+    state, text, sid = seen[60][depth.topic]
+    assert (state, sid) == ("off", None) and text.startswith("off: stopped by the operator") and " old" not in text
+    assert all(seen[60][c.topic][0] == "live" for c in p.cameras if c is not depth), seen[60]
+    assert seen[129][depth.topic][0] == "live", seen[129]
+    subs = [o for o in srv.ops_of("subscribe") if o["topic"] == depth.topic]
+    assert [(o["throttle_rate"], o["queue_length"]) for o in subs] == [(depth.throttle_ms(), 1)] * 2
+    assert subs[0]["id"] in {o["id"] for o in srv.ops_of("unsubscribe")}
+    out = log.getvalue()
+    assert f"teleop: camera 2: {depth.topic}: stopped\n" in out and f"teleop: camera 2: {depth.topic}: started\n" in out
+    assert not [m for m in motion_publishes(srv, p) if m != p.stop[0].msg]      # no motion: only stops were sent
+    assert "1-9 stop/start camera" in HELP
 
 
 def test_input_loss_stops_and_exits_nonzero(fake):
@@ -241,10 +324,11 @@ def test_ainex_head_arrows(fake):
     assert code == 0
     pans = [o["msg"]["position"] for o in srv.published("/head_pan_controller/command")]
     tilts = [o["msg"]["position"] for o in srv.published("/head_tilt_controller/command")]
-    # Left turns the head left: a negative pan on the vendor model's -Z head_pan axis
+    # Left turns the head to the robot's left: a positive pan, the vendor app's 'left'
+    # (app_node.py#L143-L150, #L709-L715), a negative head_pan on the vendor model's -Z axis
     # (ainex.urdf.xacro#L786-L787; console spec §2.1)
-    assert pans and pans == sorted(pans, reverse=True) and min(pans) >= p.head["pan"].min
-    assert min(pans) < -0.5
+    assert pans and pans == sorted(pans) and max(pans) <= p.head["pan"].max
+    assert max(pans) > 0.5
     assert tilts and max(tilts) <= p.head["tilt"].max
     # head keys never request the walking stop; only start-up and exit did
     assert len(stop_ops(srv, p)) == 2
@@ -282,7 +366,7 @@ def test_automatically_identified_arm_is_refused(fake):
 
 
 def test_no_target_refuses_commands_and_shows_untied_cameras(fake):
-    srv = fake(merge(wire_spec(load("myagv")), wire_spec(load("rosmaster_x3_plus"))))
+    srv = fake(merge(wire_spec(load("myagv"), include_optional=True), wire_spec(load("rosmaster_x3_plus"))))
     steps = [(2, [down(pg.K_RETURN), down(pg.K_w)]), (15, [down(pg.K_ESCAPE)])]
     code, app = run_app(srv.url, steps)
     assert code == 1

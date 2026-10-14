@@ -103,25 +103,26 @@ INFRA_PREFIXES = ("/rosapi/", "/rosbridge_websocket/", "/rosapi_params/", "/rosa
 #: The rosbridge and rosapi nodes themselves (a rosbridge client's publications appear as theirs).
 INFRA_NODES = ("/rosbridge_websocket", "/rosapi", "/rosapi_params")
 
-# Per-node client-library services.
-_NODE_SERVICE_SUFFIXES = (
-    # ROS 1 roscpp/rospy
-    "/get_loggers", "/set_logger_level",
-    # ROS 2 rcl parameter services
-    "/describe_parameters", "/get_parameter_types", "/get_parameters",
-    "/list_parameters", "/set_parameters", "/set_parameters_atomically",
-    # ROS 2 type description (Iron+) and logger services (Jazzy+, opt-in)
-    "/get_type_description", "/get_logger_levels", "/set_logger_levels",
-)
+#: Per-node client-library services, by dialect. A ROS 1 node's client library (roscpp, rospy) offers only its
+#: logger services; a `.../set_parameters` there is a dynamic_reconfigure server, which a node creates itself and
+#: which is part of its vendor interface. On ROS 2 every node's rcl offers the parameter services, the type
+#: description service (Iron and later) and, opted in, the logger services (Jazzy and later).
+NODE_SERVICE_SUFFIXES = {
+    ROS1: ("/get_loggers", "/set_logger_level"),
+    ROS2: ("/describe_parameters", "/get_parameter_types", "/get_parameters",
+           "/list_parameters", "/set_parameters", "/set_parameters_atomically",
+           "/get_type_description", "/get_logger_levels", "/set_logger_levels"),
+}
 
 
-def is_infrastructure(name: str, kind: str = "topic") -> bool:
-    """Whether ``name`` (a topic, service or action) is ROS infrastructure."""
+def is_infrastructure(name: str, kind: str = "topic", dialect: str | None = None) -> bool:
+    """Whether ``name`` (a topic, service or action) is ROS infrastructure on a ``dialect`` graph. With no dialect
+    (not known yet) only what is infrastructure on both dialects counts."""
     if name in INFRA_TOPICS or name.startswith(INFRA_PREFIXES):
         return True
     if name in INFRA_NODES:
         return True
-    if kind == "service" and name.endswith(_NODE_SERVICE_SUFFIXES):
+    if kind == "service" and dialect in NODE_SERVICE_SUFFIXES and name.endswith(NODE_SERVICE_SUFFIXES[dialect]):
         return True
     return False
 

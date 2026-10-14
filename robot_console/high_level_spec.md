@@ -140,7 +140,9 @@ view.sh [--url ws://…] [--robot <id>] [--namespace <name>]
   (§2.3), only the bounded controls its profile's catalog lists (§1.1), such as a head
   position, an arm trajectory, a gripper position or a listed bounded action, the profile's
   read-only sensors (§2.5) and, for a teleoperable profile, the base motion below. It
-  subscribes to nothing but the target's cameras and its profile's sensors, and it offers no generic topic publication or
+  subscribes to nothing but the target's cameras and its profile's sensors (and, on an action
+  goal's own connection while that goal is open, the action's goal status, below), and it
+  offers no generic topic publication or
   subscription. A subscription is not a command: it is never a "send" in the sense below.
 * Robot selection, and namespace selection where supported, follows §1.1. Without a
   validated target the page shows the reason and a robot selector, and offers no controls.
@@ -200,11 +202,13 @@ view.sh [--url ws://…] [--robot <id>] [--namespace <name>]
   control whose server does not preempt holds changes while its goal runs.
 * ROS 2 action goals use one rosbridge connection each, because stock rosbridge
   serializes a client's operations while its goal runs. A goal is acknowledged by its first
-  feedback or its result, and is outstanding from when it is sent until its result arrives,
-  its connection is lost, or it has gone 1 s without acknowledgement. The next goal of a
-  control waits at most 1 s for the previous goal's acknowledgement and, where the server
-  does not preempt, for the result of an acknowledged goal; a rosbridge that never answers
-  a rejected goal therefore holds the next one back for 1 s only. A goal's connection
+  feedback, its result, or the action's goal status listing it as accepted or executing,
+  and is outstanding from when it is sent until its result arrives, its connection is lost,
+  or it has gone 1 s without acknowledgement. The next goal of a control waits at most 1 s
+  for the previous goal's acknowledgement and, where the server does not preempt, for the
+  result of an acknowledged goal, however long it runs (workspace spec §1.2); only a goal
+  never acknowledged, such as one a rosbridge leaves unanswered when it is rejected, holds
+  the next one back for 1 s only. A goal's connection
   closes after its result, a superseded goal's once the next goal is acknowledged, and at
   most three are open per control.
 * Connection loss disables the controls. The page then shows the disconnected state and

@@ -30,7 +30,7 @@ from robot_console.profiles import SUPPORTED_IDS, Field, load, load_all, profile
 from robot_console.rosbridge import Rosbridge
 from robot_console.teleop_core import command_topics, stop_ops
 from robot_console.view import make_server
-from test_discovery import SUBSET_DROPPED, ns_camera_arm, without_row
+from test_discovery import ROS2_NODE_SERVICES, SUBSET_DROPPED, ns_camera_arm, without_row
 from test_profiles import AINEX_SERVOS, GET_POSITION, SET_POSITION, angle2pulse
 from wirespec import drop, merge, retype, wire_spec, with_hidden_action_endpoints
 
@@ -100,8 +100,8 @@ def serve_variants(monkeypatch, *variants):
 def rebot_spec(exec_s=20.0, namespace=None, profile=None):
     """The reBot's wire: its arm server rejects a goal while one runs, its gripper's runs goals
     side by side (the profile's `busy`), each goal running `exec_s`; its sensors publish samples,
-    and its D405 wrist camera's topics (served by the record, so required) are on it."""
-    spec = wire_spec(profile or load("rebot_b601_rs"), namespace=namespace)
+    and its optional D405 wrist camera's topics (the camera boot beside the bringup) are on it."""
+    spec = wire_spec(profile or load("rebot_b601_rs"), namespace=namespace, include_optional=True)
     for a in spec["actions"]:
         a["exec_s"] = exec_s                 # goals outlive the test unless preempted
     return spec
@@ -344,7 +344,7 @@ def test_myagv_jpeg_card_states_and_its_five_frames_a_second_cap(view, fake):
     """The myagv's JPEG copy (optional, 5 frames/s cap: throttle 200 ms, queue_length 1): MISSING on a wire without it,
     live and decoded with it, UNSUPPORTED for another format, and STALE once its frames stop."""
     p = load("myagv")
-    srv, page = view(wire_spec(p))
+    srv, page = view(drop(wire_spec(p, include_optional=True), JPEG))
     page.wait_for_function(cam_state_is(JPEG, "missing"), timeout=8000)
     assert "MISSING" in cam_card(page, JPEG).locator('[data-testid="camera-state"]').inner_text()
     srv, page = view(wire_spec(p, include_optional=True))
@@ -362,8 +362,8 @@ def test_myagv_jpeg_card_states_and_its_five_frames_a_second_cap(view, fake):
 
 
 def test_wrist_cameras_are_live_at_their_global_names(view):
-    """The reBot's D405 colour and aligned depth streams are served by the record (not optional), at their global
-    names under /camera/camera: the page shows both live."""
+    """The reBot's optional D405 colour and aligned depth streams, when its camera boot runs, at their global names
+    under /camera/camera: the page shows both live."""
     both = ["/camera/camera/color/image_raw", "/camera/camera/aligned_depth_to_color/image_raw"]
     srv, page = view(rebot_spec())
     assert page.locator('[data-testid="target"]').inner_text() == REBOT
@@ -373,12 +373,24 @@ def test_wrist_cameras_are_live_at_their_global_names(view):
     assert unprompted(srv, "rebot_b601_rs") == []
 
 
-def test_wrist_camera_missing_refuses_the_rebot_target(view):
-    """The record serves the D405's colour stream (not optional), so a wire without it is not the reBot: the page
-    names no target and gives the missing topic as the reason."""
-    srv, page = view(drop(rebot_spec(), "/camera/camera/color/image_raw"))
-    assert page.locator('[data-testid="target"]').inner_text() == "none"
-    assert "/camera/camera/color/image_raw" in page.locator('[data-testid="reason"]').inner_text()
+def test_missing_wrist_camera_is_unavailable_and_the_rebot_validates(view):
+    """The D405 is an optional add-on that the arm's boot does not start (console spec §1.1, §2.3): on the bringup's
+    wire alone the reBot validates, its controls are live, and both D405 cards are MISSING with the camera boot that
+    starts them; with the colour stream alone absent, only that card is."""
+    srv, page = view(wire_spec(load("rebot_b601_rs")))
+    assert page.locator('[data-testid="target"]').inner_text() == REBOT
+    both = ["/camera/camera/color/image_raw", "/camera/camera/aligned_depth_to_color/image_raw"]
+    for t in both:
+        page.wait_for_function(cam_state_is(t, "missing"), timeout=8000)
+        detail = cam_card(page, t).locator(".ov-detail").inner_text()
+        assert "optional camera is not on the wire" in detail and "rs_launch.py align_depth.enable:=true" in detail, detail
+    assert not disabled(page, "arm_trajectory") and not disabled(page, "gripper")
+    assert not {o["topic"] for o in srv.ops_of("subscribe")} & set(both)
+    assert srv.command_ops() == []
+    srv, page = view(drop(rebot_spec(), both[0]))
+    assert page.locator('[data-testid="target"]').inner_text() == REBOT
+    page.wait_for_function(cam_state_is(both[0], "missing"), timeout=8000)
+    page.wait_for_function(cam_state_is(both[1], "live"), timeout=8000)
     assert srv.command_ops() == []
 
 
@@ -486,6 +498,7 @@ def test_x3_shows_astra_colour_depth_infrared_and_arm_camera(view):
     assert (depth.locator('[data-testid="depth-near"]').inner_text(), depth.locator('[data-testid="depth-far"]').inner_text()) == ("0.60 m", "8.00 m")
     ir = cam_card(page, X3_CAMS[2])
     assert "darkest" in ir.locator('[data-testid="ir-legend"]').inner_text() and "INFRARED" in ir.locator(".cam-kind").inner_text().upper()
+    assert "a flat frame (one value) is all black" in ir.locator('[data-testid="ir-legend"]').inner_text()   # §2.3's note
     assert [cam_card(page, t).locator('[data-testid="camera-info"]').inner_text() for t in X3_CAMS[:4]] == [
         "info /camera/rgb/camera_info", "info /camera/depth/camera_info", "info /camera/ir/camera_info", "info /usb_cam/camera_info"]
     assert "mono16" in ir.locator(".cam-meta").inner_text()
@@ -687,6 +700,10 @@ def test_a_congested_link_pauses_the_cameras_until_resumed(view):
     srv.stamp_lag[X3_CAMS[0]] = 2.5
     text = congested(page)
     assert "Cameras paused" in text and "congested" in text
+    # the warning names the rule that fired, with its numbers (console spec §2.3), worded as teleop.sh words it
+    assert re.search(r"\((R1: frames on /camera/rgb/image_raw arrive late while the robot's time answer took 1\.\d\d s "
+                     r"\(at least 0\.3 s\)|R2: the robot's time answer took 1\.\d s \(over 1 s, answered within the "
+                     r"last 5 s\): the link is backing up)", text), text
     drive = page.locator('[data-testid="congestion-drive"]')        # repeated where the operator drives
     assert drive.is_visible() and "Cameras paused" in drive.inner_text()
     assert srv.wait_for(lambda: sub["id"] in {o["id"] for o in srv.ops_of("unsubscribe")}, 3.0)
@@ -708,7 +725,7 @@ def test_time_unanswered_while_frames_arrive_is_congestion(view):
     srv, page = view(wire_spec(load(X3)))
     page.wait_for_function(cam_state_is(X3_CAMS[0], "live"), timeout=8000)
     srv.time_reply_delay = 6.0
-    assert "late while frames keep arriving" in congested(page)
+    assert "(R3: the robot's time answer is over 3 s late while frames keep arriving (the last within 1 s))" in congested(page)
     page.wait_for_function(cam_state_is(X3_CAMS[0], "paused"), timeout=3000)
     assert "warn" in cam_card(page, X3_CAMS[0]).locator('[data-testid="camera-state"]').get_attribute("class")
 
@@ -884,7 +901,7 @@ def test_untied_streams_are_previewed_on_request_one_at_a_time(view):
     """Before a target is validated (two candidates on the wire) every raw image stream is listed, untied, but none is
     streamed by itself (no profile says what it costs the link): a preview starts on request, at most 2 frames/s, and
     starting another stops the first."""
-    srv, page = view(merge(wire_spec(load("myagv")), wire_spec(load(X3))))
+    srv, page = view(merge(wire_spec(load("myagv"), include_optional=True), wire_spec(load(X3))))
     page.wait_for_function("document.querySelectorAll('[data-testid=untied]').length > 0", timeout=8000)
     page.wait_for_timeout(500)
     raw = [t for t in X3_CAMS if not t.endswith("/compressed")]
@@ -1073,7 +1090,7 @@ def test_profiles_without_sensors_show_no_sensor_panel(view, monkeypatch):
 
 
 @pytest.mark.parametrize("robot", ["ainex", "myagv"])
-def test_recorded_cameras_and_sensors_are_on_without_a_click(view, robot):
+def test_profile_cameras_and_sensors_are_on_without_a_click(view, robot):
     """The AiNex and myagv pages, as the X3's and the reBot's: every camera of the profile reads LIVE, its CameraInfo
     topic is named, and every sensor reports, with nothing clicked and nothing sent (read-only sensors)."""
     p = load(robot)
@@ -1093,6 +1110,26 @@ def test_recorded_cameras_and_sensors_are_on_without_a_click(view, robot):
     assert {o["topic"] for o in srv.ops_of("subscribe")} >= {s.topic for s in p.sensors}
     assert not [o for o in srv.ops_of("publish") if o.get("topic") in {s.topic for s in p.sensors}]
     only_startup(srv, page, robot)
+
+
+@pytest.mark.parametrize("pid", SUPPORTED_IDS)
+def test_the_page_subscribes_to_nothing_but_cameras_and_sensors(view, pid):
+    """Console spec §2.2: the page subscribes to nothing but the target's cameras and its profile's sensors. Its 3D
+    model follows the joint positions of a sensor topic (the myAGV's, the X3's and the reBot's /joint_states; the AiNex
+    polls its documented read instead), so the model is live and nothing else is subscribed."""
+    p = load(pid)
+    srv, page = view(wire_spec(p, include_optional=True))
+    ns = p.namespace.default if p.namespace else ""
+    page.wait_for_function("[...document.querySelectorAll('[data-testid=sensor]')].every(e => "
+                           "['live', 'event', 'latched'].includes(e.dataset.state))", timeout=10000)
+    page.wait_for_timeout(1500)                          # the model's and the controls' feedback are wired by now
+    allowed = {p.resolve(c.topic, ns) for c in p.cameras} | {p.resolve(s.topic, ns) for s in p.sensors}
+    subscribed = {o["topic"] for o in srv.ops_of("subscribe")}
+    assert subscribed <= allowed, sorted(subscribed - allowed)
+    fb = p.raw["model"]["feedback"]
+    if fb:
+        assert p.resolve(fb["topic"], ns) in subscribed                    # the model follows the robot
+    assert srv.command_ops() == [] if p.is_arm else unprompted(srv, pid) == []
 
 
 def x3_sensors(view, **kw):
@@ -1318,6 +1355,17 @@ def test_x3_lidar_scan_is_drawn_top_down_with_its_nearest_return(view):
     assert scan_plot(page).get_attribute("data-radius") == "1"
     page.locator('[data-testid="scan-zoom-auto"]').click()
     assert scan_plot(page).get_attribute("data-radius") == "2"
+    # returns all close by (an obstacle against the sensor): the radius follows them down, with no floor
+    scan["ranges"] = [0.15] * SCAN_N
+    srv.set_sample("/scan", scan)
+    page.wait_for_function("document.querySelector('[data-testid=scan-plot]').dataset.nearest === '0.15'", timeout=5000)
+    assert scan_plot(page).get_attribute("data-radius") == "0.2" and scan_plot(page).get_attribute("data-beyond") == "0"
+    assert "rings every 0.05 m" in scan_plot(page).locator('[data-testid="scan-text"]').inner_text()
+    # no return in range: nothing sets the radius, which falls back to 0.5 m
+    scan["ranges"] = [float("inf")] * SCAN_N
+    srv.set_sample("/scan", scan)
+    page.wait_for_function("document.querySelector('[data-testid=scan-plot]').dataset.points === '0'", timeout=5000)
+    assert scan_plot(page).get_attribute("data-radius") == "0.5"
     only_startup(srv, page, X3)
 
 
@@ -1338,7 +1386,7 @@ def test_x3_page_on_a_phone(view):
 
 def test_mobile_base_page_has_camera_base_motion_and_no_bounded_controls(view):
     """The myAGV's profile lists no bounded control: the page shows its camera and its base motion."""
-    srv, page = view(wire_spec(load("myagv")))
+    srv, page = view(wire_spec(load("myagv"), include_optional=True))
     assert page.locator('[data-testid="target"]').inner_text() == "myagv"
     page.wait_for_function("document.querySelector('[data-testid=camera]').dataset.state === 'live'")
     assert page.locator('[data-testid="camera"]').first.get_attribute("data-topic") == "/usb_cam/image_raw"
@@ -1348,10 +1396,29 @@ def test_mobile_base_page_has_camera_base_motion_and_no_bounded_controls(view):
     only_startup(srv, page, "myagv")
 
 
+def test_myagv_without_its_camera_boot_validates_and_drives(view):
+    """The myAGV's usb_cam camera boot runs beside its authoritative boot, so its camera is optional (console spec
+    §1.1): on myagv_active.launch's wire alone the page validates the myAGV, both camera cards are MISSING with the
+    launch that starts them, and base motion works: a held W commands the profile's speed and its release stops."""
+    srv, page, p = mobile(view, "myagv")
+    assert page.locator('[data-testid="target"]').inner_text() == "myagv"
+    for t in ("/usb_cam/image_raw", JPEG):
+        page.wait_for_function(cam_state_is(t, "missing"), timeout=8000)
+        assert "rosrun usb_cam usb_cam_node" in cam_card(page, t).locator(".ov-detail").inner_text()
+    assert not {o["topic"] for o in srv.ops_of("subscribe")} & {"/usb_cam/image_raw", JPEG}
+    n0 = len(stops(srv, p))
+    page.keyboard.down("w")
+    page.wait_for_timeout(500)
+    page.keyboard.up("w")
+    settled(page)
+    assert (speeds(p)[0], 0.0, 0.0) in motion_cmds(p, srv.command_ops())
+    assert srv.wait_for(lambda: len(stops(srv, p)) > n0, 3.0)                    # the release stops
+
+
 # ------------------------------------------------------------------ validation gates the controls; nothing on load
 
 def test_nothing_is_sent_before_validation(view):
-    srv, page = view(merge(wire_spec(load("myagv")), wire_spec(load("rosmaster_x3_plus"))))
+    srv, page = view(merge(wire_spec(load("myagv"), include_optional=True), wire_spec(load("rosmaster_x3_plus"))))
     reason = page.locator('[data-testid="reason"]').inner_text()
     assert "myagv" in reason and "rosmaster_x3_plus" in reason
     assert page.locator('[data-testid="control"]').count() == 0
@@ -1379,6 +1446,32 @@ def test_explicit_selection_cannot_bypass_type_checks(view, robot, name, bad):
     assert page.locator('[data-testid="control"]').count() == 0
     assert page.evaluate("RC.state.model") is None
     assert srv.command_ops() == []
+
+
+def test_dynamic_reconfigure_services_are_checked_as_python_does(view):
+    """Workspace spec §1.3 on the page, as in discovery.py: on a ROS 1 wire a node's client library offers only its
+    logger services, so a `.../set_parameters` is a dynamic_reconfigure server, a vendor row: the ROSMASTER driver's
+    with another type, and an unlisted one under the profile's names, each refuse the target, while the logger
+    services stay infrastructure. On a ROS 2 wire a node's parameter services are infrastructure."""
+    p = load("rosmaster_x3_plus")
+    srv, page = view(retype(wire_spec(p), "/driver_node/set_parameters", "std_srvs/Empty"), robot="rosmaster_x3_plus")
+    reason = page.locator('[data-testid="reason"]').inner_text()
+    assert ("wrong type on service /driver_node/set_parameters: expected dynamic_reconfigure/Reconfigure, found "
+            "std_srvs/Empty") in reason, reason
+    assert page.locator('[data-testid="target"]').inner_text() == "none" and srv.command_ops() == []
+    spec = wire_spec(p)
+    spec["services"] += [{"name": "/driver_node/foo/set_parameters", "type": "dynamic_reconfigure/Reconfigure"},
+                         {"name": "/driver_node/get_loggers", "type": "roscpp/GetLoggers"}]
+    srv, page = view(spec, robot="rosmaster_x3_plus")
+    reason = page.locator('[data-testid="reason"]').inner_text()
+    assert "unexpected service /driver_node/foo/set_parameters under the profile's names" in reason, reason
+    assert "get_loggers" not in reason and srv.command_ops() == []
+    spec = rebot_spec()
+    spec["services"] += [{"name": f"/rebotarm/some_node/{s}", "type": t} for s, t in ROS2_NODE_SERVICES]
+    srv, page = view(spec)
+    assert page.locator('[data-testid="target"]').inner_text() == REBOT
+    asked = {o["args"]["service"] for o in srv.ops_of("call_service") if o["service"] == "/rosapi/service_type"}
+    assert not {n for n in asked if n.startswith("/rebotarm/some_node/")}, "infrastructure is never typed"
 
 
 @pytest.mark.parametrize("robot", [None, "rebot_b601_rs"])
@@ -1482,12 +1575,14 @@ def test_ros1_head_slider_and_pad_stream(view):
     pubs = srv.published(HEAD_PAN)
     assert len(pubs) >= 5 and min(gaps(pubs)) > 0.07
     assert pubs[-1]["msg"] == {"position": final, "duration": 0.5}
-    # The head pad streams both axes while dragged. Its left is the robot's left: a negative
-    # head_pan on the model's -Z axis (console spec §2.1), as teleop's Left key.
+    # The head pad streams both axes while dragged. Its left is the robot's left, as teleop's
+    # Left key: a positive pan, the vendor app's 'left' (app_node.py#L143-L150, #L709-L715), a
+    # negative head_pan on the model's -Z axis (console spec §2.1); its top is up, a positive tilt.
     pad = page.locator(".pad")
     pad.scroll_into_view_if_needed()
     labels = pad.locator(".pad-lbl").all_inner_texts()
-    assert "← left −1.57" in labels and "right 1.57 →" in labels, labels
+    assert "← left 1.57" in labels and "right −1.57 →" in labels, labels
+    assert "↑ up 0.52" in labels and "↓ down −0.77" in labels, labels
     box = pad.bounding_box()
     n_pan, n_tilt = len(srv.published(HEAD_PAN)), len(srv.published(HEAD_TILT))
     page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
@@ -1500,14 +1595,19 @@ def test_ros1_head_slider_and_pad_stream(view):
     pan = float(num(page, "head_pan", "position").input_value())
     tilt = float(num(page, "head_tilt", "position").input_value())
     assert len(srv.published(HEAD_PAN)) - n_pan >= 4 and len(srv.published(HEAD_TILT)) - n_tilt >= 4
-    assert srv.published(HEAD_PAN)[-1]["msg"]["position"] == pan < -0.5           # up-left: pan negative
+    assert srv.published(HEAD_PAN)[-1]["msg"]["position"] == pan > 0.5            # up-left: pan positive
     assert srv.published(HEAD_TILT)[-1]["msg"]["position"] == tilt > 0.1
-    # ArrowLeft on the pad turns the head further to the robot's left (a lower pan).
+    # ArrowLeft on the pad turns the head further to the robot's left (a higher pan), ArrowRight
+    # back to its right.
     pad.focus()
     page.keyboard.press("ArrowLeft")
     page.wait_for_timeout(300)
+    assert srv.published(HEAD_PAN)[-1]["msg"]["position"] == pytest.approx(pan + 0.05)
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(300)
     assert srv.published(HEAD_PAN)[-1]["msg"]["position"] == pytest.approx(pan - 0.05)
-    assert "- = left" in control(page, "head_pan").locator("label").first.inner_text()
+    assert "+ = left" in control(page, "head_pan").locator("label").first.inner_text()
     no_stop_ops(srv)
 
 
@@ -1792,6 +1892,72 @@ def test_rejected_goal_is_shown_as_rejected_and_not_resent(view):
     no_stop_ops(srv)
 
 
+def status_reads(srv, action):
+    """The subscriptions to `action`'s goal status (each goal's connection reads it)."""
+    return [o for o in srv.ops_of("subscribe") if o["topic"] == f"{action}/_action/status"]
+
+
+@pytest.mark.parametrize("cid, field, action, values", [("arm_trajectory", "joint2", ARM, (0.5, 0.6)),
+                                                        ("gripper", "position", GRIP, (1.0, 2.0))])
+def test_a_goal_its_status_acknowledges_holds_the_next_goal_until_its_result(view, cid, field, action, values):
+    """Console spec §2.2: a goal is also acknowledged by the action's goal status listing it as accepted or executing.
+    Here the server sends no feedback and runs each goal 2.5 s; its status lists the goal as executing, so a change made
+    meanwhile is held past the 1 s that bounds an unacknowledged goal and goes out once the goal's result arrives,
+    however long it runs (the arm's server rejects a goal while one runs, the gripper's runs it beside). Each goal's
+    connection reads the status (action_msgs GoalStatusArray) before it sends its goal."""
+    srv, page = view(rebot_spec(exec_s=2.5))
+    srv.action_behaviour[action] = "no_feedback"
+    value = ((lambda g: g["args"]["trajectory"]["points"][0]["positions"][1]) if cid == "arm_trajectory"
+             else (lambda g: g["args"]["command"]["position"]))
+    f = num(page, cid, field)
+    f.fill(str(values[0]))
+    f.press("Enter")
+    assert srv.wait_for(lambda: len(goals(srv, action)) == 1, 3.0)
+    page.wait_for_function(f"document.querySelector('[data-control={cid}]').dataset.phase === 'running'", timeout=3000)
+    assert "acknowledged by the action server" in status(page, cid), status(page, cid)
+    f.fill(str(values[1]))
+    f.press("Enter")
+    page.wait_for_timeout(1500)                       # past the 1 s that holds back only an unacknowledged goal
+    assert len(goals(srv, action)) == 1, "held while the acknowledged goal runs"
+    assert status(page, cid).startswith("running:") and "latest value is held" in status(page, cid), status(page, cid)
+    gs = finished_with(srv, action, value, values[1])
+    assert [value(g) for g in gs] == list(values)
+    one_at_a_time(srv, gs)
+    assert gs[1]["_t"] - gs[0]["_t"] >= 2.4, gaps(gs)
+    assert srv.rejected == []
+    reads = status_reads(srv, action)
+    assert len(reads) == len(gs) and {o["type"] for o in reads} == {"action_msgs/msg/GoalStatusArray"}
+    assert all(r["_t"] < g["_t"] for r, g in zip(reads, gs))           # read before its goal was sent
+    no_stop_ops(srv)
+
+
+def test_a_rejected_goal_left_unanswered_holds_the_next_goal_for_1_s_only(view):
+    """Console spec §2.2: only a goal never acknowledged holds the next one back, and for 1 s only, such as one the
+    arm's server rejects while another client's goal runs and rosbridge (before 2.5) leaves unanswered. The other
+    client's goal is listed as executing in the status the goal's connection reads before sending its goal, so it is
+    not taken for this goal: the next goal goes out about 1 s later, long before the other goal ends."""
+    srv, page = view(rebot_spec(exec_s=0.5))
+    srv.action_behaviour[ARM] = "unanswered_reject"
+    srv.occupy(ARM, 6.0)                                                 # another client's goal runs
+    f = num(page, "arm_trajectory", "joint2")
+    f.fill("0.5")
+    f.press("Enter")
+    assert srv.wait_for(lambda: len(goals(srv, ARM)) == 1, 3.0)
+    f.fill("0.6")                                                        # held while the first goal is outstanding
+    f.press("Enter")
+    assert srv.wait_for(lambda: len(goals(srv, ARM)) == 2, 3.0), len(goals(srv, ARM))
+    gs = goals(srv, ARM)
+    assert 0.95 <= gs[1]["_t"] - gs[0]["_t"] <= 1.8, gaps(gs)
+    assert [joint1_of(g) for g in gs] == [0.0, 0.0] and [g["args"]["trajectory"]["points"][0]["positions"][1]
+                                                          for g in gs] == [0.5, 0.6]
+    assert srv.wait_for(lambda: len(srv.rejected) == 2, 2.0) and not any(g["id"] in srv.goals for g in gs)
+    assert control(page, "arm_trajectory").get_attribute("data-phase") == "sending", status(page, "arm_trajectory")
+    page.wait_for_timeout(1200)
+    assert len(goals(srv, ARM)) == 2                                     # nothing more to send
+    assert len(status_reads(srv, ARM)) == 2
+    no_stop_ops(srv)
+
+
 def test_use_measured_and_reset_send_their_values(view):
     """The reBot's measured joints are copied into the arm goal; the gripper's measured motor angle is
     the controller's finger position mapped back (gripper_joint2 = motor / 5 * 0.0715 m)."""
@@ -1858,9 +2024,13 @@ def test_x3_measured_servo_angles_are_read_per_click_and_copied(view):
 
 
 ALL_SERVOS = list(range(1, 25))
-# A standing AiNex (bent knees, arms down at the sides, head turned right): rad per joint.
+# A standing AiNex (bent knees, head turned left, arms down at the sides as the boot stands them, the
+# init pose's arm angles, init_pose.yaml#L9-L11,#L20-L22): rad per joint, the controller's angles (a
+# positive pan is left; the model draws the pan and the shoulder rolls negated, profile model.joints).
 STANDING = {"head_pan": 0.82, "l_knee": 1.206, "r_knee": -1.206, "l_hip_pitch": -0.83, "r_hip_pitch": 0.83,
-            "l_ank_pitch": 0.62, "r_ank_pitch": -0.62, "l_sho_roll": -1.449, "r_sho_roll": 1.449}
+            "l_ank_pitch": 0.62, "r_ank_pitch": -0.62, "l_sho_roll": 1.293, "r_sho_roll": -1.293,
+            "l_el_pitch": -0.10, "r_el_pitch": 0.10, "l_el_yaw": -1.926, "r_el_yaw": 1.926}
+DRAWN_NEGATED = {"head_pan", "l_sho_roll", "r_sho_roll", "r_sho_pitch", "r_el_pitch"}
 
 
 def serve_servos(srv, rads, missing=()):
@@ -1880,9 +2050,9 @@ def polls(srv):
 def test_ainex_pose_is_polled_once_validated_and_shown_without_a_click(view, fake):
     """Console spec §2.2: once the target is validated the page asks the
     documented read-only query about once a second, one call at a time, with every servo; the model
-    shows the robot's pose (head turned, knees bent, arms down) within about 2 s, the controls show
-    the measured values in rad and degrees, and targets not yet changed follow them. Nothing is
-    commanded."""
+    shows the robot's pose (head turned, knees bent, arms down: each elbow below its shoulder) within
+    about 2 s, the controls show the measured values in rad and degrees, and targets not yet changed
+    follow them. Nothing is commanded."""
     srv = fake(wire_spec(load("ainex")))
     serve_servos(srv, STANDING)
     t0 = time.monotonic()
@@ -1890,10 +2060,14 @@ def test_ainex_pose_is_polled_once_validated_and_shown_without_a_click(view, fak
     page.wait_for_function("RC.state.model && RC.state.model.sources.r_knee === 'measured'", timeout=3000)
     assert time.monotonic() - t0 < 2.5
     m = model(page)
-    for j in ("head_pan", "r_knee", "l_knee", "l_sho_roll", "r_sho_roll"):
-        assert m["joints"][j] == pytest.approx(STANDING[j], abs=0.005), j
+    for j in ("head_pan", "r_knee", "l_knee", "l_sho_roll", "r_sho_roll", "l_el_pitch", "r_el_pitch", "l_el_yaw", "r_el_yaw"):
+        want = -STANDING[j] if j in DRAWN_NEGATED else STANDING[j]
+        assert m["joints"][j] == pytest.approx(want, abs=0.005), j
         assert m["sources"][j] == "measured", j
     assert {m["sources"][j] for j in AINEX_SERVOS} == {"measured"}
+    world = m["world"]
+    for s in "lr":                                                              # the arms hang
+        assert world[f"{s}_el_pitch"][2] < world[f"{s}_sho_roll"][2] - 0.05, (s, world[f"{s}_el_pitch"], world[f"{s}_sho_roll"])
     assert "Pose measured" in page.locator('[data-testid="model-pose"]').inner_text()
     assert "s ago" in page.locator('[data-testid="model-pose"]').inner_text()
     page.wait_for_function("document.querySelector('[data-control=head_pan] [data-testid=read-value]').dataset.state === 'live'")
@@ -2642,14 +2816,16 @@ def test_ainex_head_joints_in_the_model_publish_the_head_controls(view):
     page.mouse.move(x, y)
     page.mouse.down()
     for i in range(1, 16):
-        page.mouse.move(x - 4 * i, y)                                    # to the left: a negative pan
+        page.mouse.move(x - 4 * i, y)                                    # to the left: a lower pan value
         page.wait_for_timeout(40)
     page.mouse.up()
     page.wait_for_timeout(400)
     v = float(num(page, "head_pan", "position").input_value())
     assert v < -0.5
     assert srv.published(HEAD_PAN)[-1]["msg"]["position"] == v
-    assert model(page)["joints"]["head_pan"] == pytest.approx(v)
+    # the model draws the pan negated: a negative pan, the vendor's right, is a positive head_pan
+    # on the URDF's -Z axis (profile model.joints head_pan, scale -1)
+    assert model(page)["joints"]["head_pan"] == pytest.approx(-v)
     assert srv.published(HEAD_TILT) == []
     no_stop_ops(srv)
 
@@ -3132,12 +3308,12 @@ def test_arm_profile_offers_no_base_motion(view):
 def test_ainex_head_keys_start_from_the_measured_head_and_stay_within_limits(view, fake):
     """The arrow keys move the head as teleop's do: the head's position is read (the documented
     read) when the first arrow of an axis is pressed, then the target slews at the profile's rate
-    in the key's direction (Left = a negative pan), published at most every 0.1 s with teleop's
+    in the key's direction (Left = a positive pan, the robot's left), published at most every 0.1 s with teleop's
     head message, clamped to the documented limits; release stops the target changing and
     requests no walking stop. An unknown position ignores the key. The page's head target shows
     what the keys sent."""
     srv = fake(wire_spec(load("ainex")))
-    pulses = serve_servos(srv, STANDING)                                   # head_pan 0.82 rad, tilt 0
+    pulses = serve_servos(srv, dict(STANDING, head_pan=-0.82))             # head turned right, tilt 0
     srv, page, p = mobile(view, "ainex", srv=srv)
     hp = p.head["pan"]
     n_all, n = len(srv.ops), len(srv.published(HEAD_PAN))
@@ -3151,8 +3327,8 @@ def test_ainex_head_keys_start_from_the_measured_head_and_stay_within_limits(vie
     vals = [o["msg"]["position"] for o in pubs]
     assert all(o["msg"] == dict(hp.template, position=o["msg"]["position"]) for o in pubs)   # teleop's message
     start = (pulses[23] - 500) / 238.7324187                              # the measured pan
-    assert vals[0] < start and all(b < a for a, b in zip(vals, vals[1:])), (start, vals)
-    assert 0.4 <= start - vals[-1] <= 0.95, vals                          # ~1 rad/s for ~0.8 s
+    assert vals[0] > start and all(b > a for a, b in zip(vals, vals[1:])), (start, vals)
+    assert 0.4 <= vals[-1] - start <= 0.95, vals                          # ~1 rad/s for ~0.8 s
     assert min(gaps(pubs)) >= 0.09, gaps(pubs)
     assert float(num(page, "head_pan", "position").input_value()) == pytest.approx(vals[-1], abs=0.006)
     page.wait_for_timeout(400)
@@ -3165,7 +3341,7 @@ def test_ainex_head_keys_start_from_the_measured_head_and_stay_within_limits(vie
     page.keyboard.up("ArrowRight")
     settled(page)
     vals = [o["msg"]["position"] for o in srv.published(HEAD_PAN)[n:]]
-    assert max(vals) == hp.max and all(v <= hp.max for v in vals)
+    assert min(vals) == hp.min and all(v >= hp.min for v in vals)
     # Up tilts up
     n = len(srv.published(HEAD_TILT))
     page.keyboard.down("ArrowUp")
@@ -3174,6 +3350,18 @@ def test_ainex_head_keys_start_from_the_measured_head_and_stay_within_limits(vie
     settled(page)
     tilt = [o["msg"]["position"] for o in srv.published(HEAD_TILT)[n:]]
     assert tilt and tilt[-1] > 0 and all(v <= p.head["tilt"].max for v in tilt)
+    # the Left hold button turns the head to the robot's left, as the key does
+    n = len(srv.published(HEAD_PAN))
+    btn = page.locator('[data-testid="hold-left"]')
+    btn.scroll_into_view_if_needed()
+    box = btn.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(400)
+    page.mouse.up()
+    settled(page)
+    vals = [o["msg"]["position"] for o in srv.published(HEAD_PAN)[n:]]
+    assert vals and vals[0] > start and vals == sorted(vals), (start, vals)
     # an unknown head position ignores the key
     del pulses[23]
     n = len(srv.published(HEAD_PAN))
@@ -3191,7 +3379,7 @@ def test_ainex_head_keys_start_from_the_measured_head_and_stay_within_limits(vie
     pad_before = float(num(page, "head_pan", "position").input_value())
     page.keyboard.press("ArrowLeft")
     page.wait_for_timeout(300)
-    assert srv.published(HEAD_PAN)[-1]["msg"] == {"position": pytest.approx(pad_before - 0.05), "duration": 0.5}   # the pad's step
+    assert srv.published(HEAD_PAN)[-1]["msg"] == {"position": pytest.approx(pad_before + 0.05), "duration": 0.5}   # the pad's step, left
     assert not [o for o in srv.ops[n_all:] if o.get("args") == {"id": [23, 24]}]
     no_stop_ops(srv)
 
@@ -3262,7 +3450,7 @@ def test_sim_time_keeps_timing_the_robots_answers(view, fake):
     page.wait_for_timeout(2500)
     assert asks() > n0 and page.evaluate("RC.clock().lastRtt") is not None
     srv.time_reply_delay = 1.4
-    assert "took 1.4 s" in congested(page)
+    assert "R2: the robot's time answer took 1.4 s (over 1 s, answered within the last 5 s)" in congested(page)
 
 
 def test_an_unanswered_use_sim_time_question_counts_as_congestion(view, fake):
@@ -3271,7 +3459,7 @@ def test_an_unanswered_use_sim_time_question_counts_as_congestion(view, fake):
     srv = fake(wire_spec(load(X3)))
     srv.param_reply_delay = 6.0
     srv, page = view(srv=srv)
-    assert "late while frames keep arriving" in congested(page)
+    assert "R3: the robot's time answer is over 3 s late while frames keep arriving" in congested(page)
 
 
 def test_a_steady_offset_never_thrashes_the_pause(view):
@@ -3307,7 +3495,8 @@ def test_a_growing_backlog_pauses_naming_the_round_trip(view):
         text = congested(page)
     finally:
         stop.set()
-    assert re.search(r"arrive late while the robot's time answer took 0\.\d\d s \(at least 0\.3 s\)", text), text
+    assert re.search(r"R1: frames on /camera/rgb/image_raw arrive late while the robot's time answer took 0\.\d\d s "
+                     r"\(at least 0\.3 s\), their lags spanning \d\.\d s \(over 2\.4 s\) with no steady offset", text), text
 
 
 def test_a_refusal_is_cleared_when_the_cameras_pause(view, fake):

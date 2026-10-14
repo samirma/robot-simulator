@@ -7,9 +7,10 @@
 # repository the base image points at; the ROS packages the base image already holds are
 # brought to that same snapshot. The stock packages the boot runs are also pinned by the
 # release the interface file records (robot_state_publisher 3.3.4, rclcpp 28.1.22, rclpy
-# 7.1.12; the build suffix is per architecture, hence the `*`). The recorded releases no
-# snapshot carries (geometry2 0.36.23, rmw 7.3.4 and launch 3.4.12: the snapshot has 0.36.22,
-# 7.3.3 and 3.4.11) are built from their recorded revisions in their place. Every Ubuntu
+# 7.1.12, and the RMW implementation both boots run on, rmw_fastrtps_cpp 8.4.4; the build
+# suffix is per architecture, hence the `*`). The recorded releases no snapshot carries
+# (geometry2 0.36.23, rmw 7.3.4, launch 3.4.12 and Fast DDS 2.14.7: the snapshot has 0.36.22,
+# 7.3.3, 3.4.11 and 2.14.6) are built from their recorded revisions in their place. Every Ubuntu
 # package comes from the dated snapshot of the Ubuntu archive below (snapshot.ubuntu.com: the
 # noble archive, every pocket the base image uses, as published at 2026-10-08 21:30 UTC, the
 # state the wire images were built and checked against; signed by the Ubuntu archive key the
@@ -46,10 +47,13 @@ RUN apt-get update \
       ros-jazzy-robot-state-publisher=3.3.4-1noble.* \
       ros-jazzy-rclcpp=28.1.22-1noble.* \
       ros-jazzy-rclpy=7.1.12-1noble.* \
+      ros-jazzy-rmw-fastrtps-cpp=8.4.4-1noble.* \
+      ros-jazzy-rmw-fastrtps-shared-cpp=8.4.4-1noble.* \
       ros-jazzy-xacro=2.1.1-1noble.* \
       ros-jazzy-tf2-ros ros-jazzy-sensor-msgs ros-jazzy-std-srvs ros-jazzy-control-msgs \
       ros-jazzy-ament-cmake-ros \
       python3-yaml python3-numpy git build-essential cmake python3-colcon-common-extensions \
+      libasio-dev \
     && rm -rf /var/lib/apt/lists/*
 # geometry2 0.36.23 (f702874) and rmw 7.3.4 (8cb94a8), the releases the interface file records
 # for robot_state_publisher's tf2_ros broadcasters and the rmw QoS profiles, built from those
@@ -71,6 +75,30 @@ RUN source /opt/ros/jazzy/setup.bash \
     && git -C /tmp/rmw checkout -q FETCH_HEAD \
     && build /tmp/rmw/rmw 7.3.4 \
     && rm -rf /tmp/g2 /tmp/rmw /tmp/build
+# Fast DDS 2.14.7 (010b908), the release the interface file records under rmw_fastrtps_cpp,
+# built from that revision in place of the snapshot's 2.14.6 with the options the ROS release
+# builds it with (security on, examples off, headers under include/fastrtps/), over the same
+# prefix: the libfastrtps.so.2.14 rmw_fastrtps loads is then 2.14.7, the 2.14.6 library gone.
+# Its dependencies are the snapshot's (fastcdr, foonathan_memory, tinyxml2, asio, OpenSSL).
+ARG FASTDDS_REV=010b908dc3bb2b6f2818d61ac8db462d01b79a1f
+RUN source /opt/ros/jazzy/setup.bash \
+    && git init -q /tmp/fastdds \
+    && git -C /tmp/fastdds fetch -q --depth 1 https://github.com/eProsima/Fast-DDS "$FASTDDS_REV" \
+    && git -C /tmp/fastdds checkout -q FETCH_HEAD \
+    && grep -q "<version>2.14.7</version>" /tmp/fastdds/package.xml \
+    && cmake -S /tmp/fastdds -B /tmp/build/fastdds -DCMAKE_BUILD_TYPE=Release \
+         -DCMAKE_INSTALL_PREFIX=/opt/ros/jazzy -DCMAKE_PREFIX_PATH=/opt/ros/jazzy \
+         -DINSTALL_EXAMPLES=OFF -DSECURITY=ON -DAPPEND_PROJECT_NAME_TO_INCLUDEDIR=ON \
+         -DBUILD_TESTING=OFF > /tmp/fastdds.log 2>&1 \
+    && cmake --build /tmp/build/fastdds -j6 >> /tmp/fastdds.log 2>&1 \
+    && cmake --install /tmp/build/fastdds >> /tmp/fastdds.log 2>&1 \
+    || { tail -60 /tmp/fastdds.log; exit 1; } \
+    && rm -f /opt/ros/jazzy/lib/libfastrtps.so.2.14.6 \
+    && test "$(readlink -f /opt/ros/jazzy/lib/libfastrtps.so.2.14)" = /opt/ros/jazzy/lib/libfastrtps.so.2.14.7 \
+    && grep -q "define FASTRTPS_VERSION_MICRO 7" /opt/ros/jazzy/include/fastrtps/fastrtps/config.h \
+    && grep -q "define HAVE_SECURITY 1" /opt/ros/jazzy/include/fastrtps/fastrtps/config.h \
+    && python3 -c "import rclpy; rclpy.init(); rclpy.create_node('fastdds_check').destroy_node(); rclpy.shutdown()" \
+    && rm -rf /tmp/fastdds /tmp/build /tmp/fastdds.log
 # launch 3.4.12 (b63c1b8), the release the interface file records for the boot's Command
 # substitution, installed from that revision in place of the snapshot's 3.4.11 as its
 # ament_python build installs it: the Python package, its data files and its metadata.

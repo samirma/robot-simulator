@@ -15,16 +15,22 @@ Conventions:
 * **Units** are SI unless a row states otherwise (m, rad, s, m/s, rad/s, Hz).
 * **Poses** are `xyz: [x, y, z]` in m and `rpy: [roll, pitch, yaw]` in rad (URDF
   convention, fixed axes).
-* **`source`** is a URL pinned to a revision (`.../blob/<sha>/path#Lnn`), or for the
-  ROSMASTER's Drive archive a `zip-member` reference `<archive>!/<path>#Lnn`. It may be a
-  single string or a list.
+* **`source`** is a URL pinned to a revision (`.../blob/<sha>/path#Lnn`), for the
+  ROSMASTER's Drive archive a `zip-member` reference `<archive>!/<path>#Lnn`, or the `id` of
+  a `sources[]` row (a web page or a download, recorded there with its revision). It may be a
+  single string or a list. A web page with no revision of its own is recorded in `sources[]` as an
+  archived copy (`url` the Wayback Machine's raw copy `https://web.archive.org/web/<timestamp>id_/<page>`,
+  `revision` the snapshot timestamp, `sha256` of that copy, `retrieved`). No URL outside
+  `sources[]` is left unpinned, in notes either.
 * **`basis`** says how a figure was established: `source` (read from the pinned code or
   launch files), `manufacturer` (vendor documentation or datasheet), `measured` (real
   hardware; must then carry `method` and `date`), `estimate` (stated as such, with a
   reason), or `uncalibrated` (the boot publishes no calibration). Nothing is ever marked
   `measured` unless it was measured on the real robot.
 * **`optional: true`** marks any row (node, topic, service, action, parameter, tf,
-  camera) that exists only when an optional plugin is installed or when a launch other
+  camera) that exists only when an option of the authoritative boot's or the camera boot's
+  own launch is set (one the recorded commands leave off), when an optional plugin is
+  installed (one the sources do not show on the robot's own image), or when a launch other
   than the authoritative boot runs. The simulator does not serve optional rows. Absent
   means `false`.
 * **`camera_boot: true`** marks a row (node, topic, service, action, parameter, tf, camera)
@@ -34,7 +40,8 @@ Conventions:
 * ROS infrastructure (rosbridge, rosapi, `/rosout`, `/rosout_agg`, `/parameter_events`,
   master parameters, client-library logger/parameter/type-description services, the
   client-library parameters every ROS 2 node declares (`use_sim_time`,
-  `start_type_description_service`), ROS 2 action-internal topics and services) is never
+  `start_type_description_service`, and the QoS overrides of the node's own `/rosout` and
+  `/parameter_events` publishers), ROS 2 action-internal topics and services) is never
   listed.
 
 ## Top level
@@ -108,6 +115,12 @@ At least one `sensors.cameras` row is the camera boot's.
   publishes it (parameter/topic), what it contains (the URDF file, or how it is
   generated) and each difference from the model (joint names, axes, limits, zero
   offsets); `import.md` lists the same differences as adaptations.
+* `joint_directions` (optional) — for a robot whose controller's joint angles (its init pose,
+  joint commands and servo mapping) differ in sign from the URDF's on some joints: a list of
+  `{joints[], direction, basis, source?, notes?}` rows, where URDF joint angle = `direction`
+  (`1` or `-1`) × the controller's angle. Every movable URDF joint is in exactly one row;
+  `basis` as in the conventions (`source` required unless `estimate`, which `notes` explains).
+  The derived model's `home` keyframe and the simulated controller apply it.
 
 ### `nodes[]`
 
@@ -122,35 +135,75 @@ At least one `sensors.cameras` row is the camera boot's.
 * `rate`: a number in Hz for a periodic topic — the aggregate rate on the wire when several
   nodes publish it — or the string `non_periodic` for a topic published only on events, on
   demand, latched/transient-local once, or a command input. Every `out` topic that is not
-  `non_periodic` has a rate.
+  `non_periodic` has a rate. An `optional` row whose rate is the value of a parameter (the
+  option that enables the row sets it) records `rate: parameter` and names that recorded
+  parameter of a publishing node in `rate_parameter`; `rate_note` says how the rate follows from it.
 * `rate_basis`: `source` | `manufacturer` | `measured` | `estimate` (see conventions);
   `rate_note` explains how the value follows from the source.
 * `frame_id`: the `header.frame_id` the publisher sets — required on every `out` row whose
   message carries a header (images, camera info, scans, point clouds, IMU, magnetic field,
-  odometry, joint states, maps, paths and stamped geometry), `""` when the publisher leaves
-  it empty; `child_frame_id` likewise for odometry.
+  odometry, joint states, joystick states, diagnostics, maps and map updates, paths, stamped
+  geometry, action status arrays and ROS 1 action goals, feedback and results, theora packets,
+  and vendor messages with a header such as camera metadata and motor states),
+  `""` when the publisher leaves it empty; `child_frame_id` likewise for odometry.
 * optional: `latched` (bool), `qos` (ROS 2 map: `reliability`, `durability`, `depth`),
   `camera: true` on each camera's **raw image stream**, `optional`, `notes`;
   `internal_publishers` on an `in` row lists boot nodes that also publish that command
   topic (a teleop or app node feeding the controller), `internal_subscribers` on an `out`
-  row the boot nodes that consume it.
+  row the boot nodes that consume it; `command` on an `in` row that commands actuation and
+  is no motion's command (Command inputs, below).
 
 ### `services[]`, `actions[]`
 
-`{name, type, node, source, optional?, notes?}`
+`{name, type, node, source, optional?, notes?, command?}`
+
+### Command inputs (`command`)
+
+A **command input** is an `in` topic, a service or an action that commands actuation: it moves
+or powers a motor, servo, joint or wheel. Each one records its units, limits and watchdog
+(robot specification §1), in one of two places:
+
+* a motion (`motions[]`, below) whose `command` (or its `alternative` / `also`, given as the
+  endpoint's name, not in prose) or `stop` names it;
+* otherwise its own row, under `command`: `{fields[], watchdog, stop?, notes?}`, where
+  `fields` lists every commanded field as `{field, unit, min, max, source, notes?}` (`min` /
+  `max` `null` where nothing bounds the field, which `notes` then says; `[]` for a request with
+  no field), `watchdog` is as a motion's (below: measured, or derived from source and labelled
+  so) and `stop` says what ends the commanded actuation (another command, a service, a cancel).
 
 ### `parameters[]`
 
-`{name, node?, value, source, optional?, notes?}` — ROS 1: `name` is the full global name
+`{name, node?, value, source, optional?, notes?, descriptor?}` — ROS 1: `name` is the full global name
 (`/robot_pose_ekf/freq`), `node` optional. ROS 2: `name` is the parameter name and `node`
 the fully qualified node. `value` is the literal boot value; for large values
 (`robot_description`) a map `{file: <name in the folder>}` or `{generated: <prose>}`.
 
+`descriptor` (every ROS 2 row; ROS 1 has none): the `rcl_interfaces/ParameterDescriptor` the node
+declares the parameter with, as `describe_parameters` answers it —
+`{type, read_only, dynamic_typing, description?, additional_constraints?, integer_range? |
+floating_point_range?, basis?, source?, notes?}`:
+
+* `type`: the parameter's type, `bool`, `integer`, `double`, `string`, `byte_array`, `bool_array`,
+  `integer_array`, `double_array` or `string_array`; `read_only` and `dynamic_typing` as declared.
+* `description`, `additional_constraints`: the declared texts, where not empty.
+* `integer_range` / `floating_point_range` (at most one): `{from_value, to_value, step}` as declared
+  (`step` 0: any value in the range); the boot value lies in it.
+* `source`: the declaring line, and what a device-supplied part is taken from; `basis`: `source`
+  (the default: the code fixes the descriptor) or `estimate`, where the device supplies a range or a
+  description's option list (`notes` then says so).
+* `notes`: what a set does — which sets the client library or the node's own set-parameters callback
+  refuses, with the reason it answers, and which it accepts without effect.
+
+A set the client library refuses fails as on the robot: a value outside the range (rclcpp checks the
+step from `from_value`, and both ends are always accepted), a set of a `read_only` parameter, and,
+with `dynamic_typing` false, a value of another type.
+
 ### `tf[]`
 
 `{parent, child, static, publisher, rate, xyz?, rpy?, source, optional?, notes?}` — `static`
-is `true` for fixed transforms; `rate` is Hz or `non_periodic` (latched `/tf_static`);
-`xyz`/`rpy` are given for fixed transforms.
+is `true` for fixed transforms; `rate` is Hz or `non_periodic` (latched `/tf_static`), or on an
+`optional` row `parameter` with `rate_parameter` (as for topics); `xyz`/`rpy` are given for fixed
+transforms.
 
 ### `motions[]`
 
@@ -185,9 +238,11 @@ One row per motion the robot performs (`drive`, `walk`, `arm`, `gripper`, `head`
   end_state: "..."               # non-velocity motions: what "goal reached" means
 ```
 
-A `watchdog` with `basis: source` has been derived from the pinned code only; its
-`method` says so, and the real-hardware measurement the robot specification asks for is
-still outstanding.
+Until a watchdog is measured on the real robot running the authoritative boot, it is derived
+from the pinned sources (robot specification §1): `basis: source`, a `method` that labels it as
+derived from source, not measured, and the `source` lines it follows from. A measured one has
+`basis: measured`, with the measurement's `method` and `date`, and its `interval_s` when
+`present`.
 
 `feedback` rows are `{name, field, notes?}` with `name` a recorded topic, service or action;
 `feedback_note` explains feedback or its absence. Further optional motion keys: `joint`
@@ -247,7 +302,7 @@ motion's `command.estimated_groups`. `tests/schema.py` checks it (`validate_acti
 | `frames_are`, `pulse_source` | how a frame becomes servo commands, and the files that mapping uses |
 | `servos` | optional: that mapping, `{<joint>: [servo id, init pulse, sign]}` (sign `-1` where the servo's min > max), copied from `pulse_source`; when present every target's pulse, `init + angle * sign * 1000 / (240 deg in rad)`, stays inside 0-1000 |
 | `smoke_example` | a group name; equals the motion's `command.smoke_example.data` |
-| `groups` | `{<name>: {description, vendor_source?, frames: [{time_ms, offsets_rad: {<joint>: rad}}]}}` — offsets from the recorded init pose; every target stays inside the URDF joint limits; the last frame is the init pose (`offsets_rad: {}`) |
+| `groups` | `{<name>: {description, vendor_source?, frames: [{time_ms, offsets_rad: {<joint>: rad}}]}}` — offsets from the recorded init pose, in the controller's angles; every target, on the URDF axes (`model.joint_directions`), stays inside the URDF joint limits; the last frame is the init pose (`offsets_rad: {}`) |
 
 A group that carries `vendor_source` is a **stand-in under a vendor name**: the vendor's code
 or documentation plays a group of that name, whose content no pinned source holds, so the

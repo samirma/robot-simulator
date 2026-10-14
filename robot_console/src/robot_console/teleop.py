@@ -41,7 +41,11 @@ EXIT_OK, EXIT_NO_TARGET, EXIT_REFUSED, EXIT_UNREACHABLE, EXIT_CONN_LOST, EXIT_IN
 #: exit, clearing motion intent and attempting the documented stop.
 HANDLED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
-HELP = ("W/S forward/back  A/D strafe  Q/E rotate  Space stop  Enter re-enable  C resume cameras  Esc quit")
+HELP = ("W/S forward/back  A/D strafe  Q/E rotate  Space stop  Enter re-enable  1-9 stop/start camera  "
+        "C resume cameras  Esc quit")
+#: The keys that stop and start the target's camera streams, the n-th key the n-th stream shown (console spec §2.3:
+#: each stream can be stopped and started again). They are not motion keys and never request the stop.
+CAMERA_KEYS = 9
 HEAD_HELP = "Arrows: head (Left/Right pan, Up/Down tilt)"
 
 
@@ -62,6 +66,27 @@ def _parser() -> argparse.ArgumentParser:
                     help="only for profiles whose hardware interface documents namespaces")
     ap.add_argument("--url", default=DEFAULT_URL, help=f"rosbridge websocket (default {DEFAULT_URL})")
     return ap
+
+
+def _wrap(font, text: str, width: int) -> List[str]:
+    """``text`` broken at spaces into lines that fit ``width`` pixels in ``font``."""
+    lines, line = [], ""
+    for word in text.split():
+        trial = f"{line} {word}" if line else word
+        if line and font.size(trial)[0] > width:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return lines + ([line] if line else [])
+
+
+def card_notes(spec: cam.StreamSpec) -> List[str]:
+    """What a tied stream's card shows under its title, as the page's card does (console spec §2.3): the profile
+    camera's caption and, for an infrared stream, how its grey levels are drawn."""
+    if not spec.tied:
+        return []
+    return [t for t in (spec.caption, cam.IR_NOTE if spec.ir else "") if t]
 
 
 def _key_name(pg, key: int) -> Optional[str]:
@@ -115,6 +140,7 @@ class TeleopApp:
         pg.key.set_repeat()           # disabled: only real key-down/key-up events
         self.font = pg.font.Font(None, 20)
         self.big = pg.font.Font(None, 26)
+        self.small = pg.font.Font(None, 17)     # a card's caption and infrared note
         code = EXIT_OK
         try:
             code = self._session(rb)
@@ -215,6 +241,8 @@ class TeleopApp:
                     if self.cams and self.cams.paused:      # the operator resumes cameras paused on congestion
                         self.cams.resume()
                         self.say("cameras resumed")
+                elif ev.type == pg.KEYDOWN and pg.K_1 <= ev.key < pg.K_1 + CAMERA_KEYS:
+                    self._toggle_camera(ev.key - pg.K_1)
                 elif ev.type == pg.KEYDOWN:
                     k = _key_name(pg, ev.key)
                     if k == "esc":
@@ -243,6 +271,15 @@ class TeleopApp:
             if not out.ok:
                 self.say(REENABLE_LIMITATION)
         return code
+
+    def _toggle_camera(self, index: int) -> None:
+        """Key ``index + 1``: stop the index-th stream shown, or start it again (CameraSet.toggle)."""
+        streams = list(self.cams.streams) if self.cams else []
+        if index >= len(streams):
+            self.say(f"no camera {index + 1}" + (f" (cameras 1-{len(streams)})" if streams else ""))
+            return
+        budget = self.target.profile.link_budget_mbps if self.target is not None else None
+        self.say(f"camera {index + 1}: {self.cams.toggle(streams[index], budget)}")
 
     def _failed(self, exc: BaseException) -> None:
         """An unexpected error ends teleop: as on an ordinary exit, clear motion intent and attempt
@@ -296,19 +333,25 @@ class TeleopApp:
             for i, s in enumerate(streams):
                 x, y = (i % cols) * tw, (i // cols) * th
                 st = s.state(now)
+                notes = [line for text in card_notes(s.spec) for line in _wrap(self.small, text, tw - 16)]
+                for k, line in enumerate(notes):           # under the title, above the image
+                    scr.blit(self.small.render(line, True, (185, 185, 200)), (x + 8, y + 24 + 15 * k))
+                top = 26 + 15 * len(notes)
+                ih = max(1, th - top - 4)
                 if s.frame is not None and st in (cam.LIVE, cam.LAGGING, cam.UNKNOWN):   # drawn, labelled when not live
                     surf = pg.surfarray.make_surface(s.frame.swapaxes(0, 1))
                     fh, fw = s.frame.shape[:2]
-                    scale = min((tw - 8) / fw, (th - 30) / fh)
+                    scale = min((tw - 8) / fw, ih / fh)
                     surf = pg.transform.smoothscale(surf, (max(1, int(fw * scale)), max(1, int(fh * scale))))
-                    scr.blit(surf, (x + 4, y + 26))
+                    scr.blit(surf, (x + 4, y + top))
                 else:
-                    pg.draw.rect(scr, (40, 40, 44), (x + 4, y + 26, tw - 8, th - 30))
+                    pg.draw.rect(scr, (40, 40, 44), (x + 4, y + top, tw - 8, ih))
                     txt = s.status_text(now).upper() if st != cam.WAITING else "WAITING FOR FRAMES"
-                    scr.blit(self.big.render(txt, True, (240, 160, 60)), (x + 14, y + th // 2))
+                    scr.blit(self.big.render(txt, True, (240, 160, 60)), (x + 14, y + top + ih // 2))
                 colour = (120, 220, 120) if st == cam.LIVE else (240, 160, 60)
                 tag = "" if s.spec.tied else "  [not tied to a target]"
-                scr.blit(self.font.render(f"{s.spec.topic}: {s.status_text(now)}{tag}", True, colour),
+                key = f"[{i + 1}] " if s.spec.tied and i < CAMERA_KEYS else ""     # the key that stops/starts it
+                scr.blit(self.font.render(f"{key}{s.spec.topic}: {s.status_text(now)}{tag}", True, colour),
                          (x + 6, y + 6))
         y = area_h + 6
         if self.target is not None:

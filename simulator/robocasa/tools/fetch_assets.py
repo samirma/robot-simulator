@@ -24,10 +24,16 @@ Sources (the same zips robocasa v1.0's `download_kitchen_assets` and the referen
 * `objs_objaverse`  robocasa/robocasa-assets objaverse.zip          -> objects/objaverse/
 * `objs_aigen`      robocasa/robocasa-assets aigen_objs.zip         -> objects/aigen_objs/
 * `objs_lightwheel` every objects_lightwheel/*.zip of the nvidia repo -> objects/lightwheel/
+* `objs_worktop`    the six worktop objects' models alone (`simulator/shared/worktop_objects.py`
+                    `MODELS["robocasa"]`): their folders out of objaverse.zip, or out of
+                    objects/objaverse/ when `objs_objaverse` is there -> objects/worktop/
 
-`setup` fetches `base tex fixtures objs_lightwheel`, which a bare kitchen needs (its
-fixtures place lightwheel accessories such as knife blocks); `assets` fetches
-every source. Each source leaves a completion marker so a re-run is a no-op.
+`setup` fetches `base tex fixtures objs_lightwheel objs_worktop`: a bare kitchen needs the
+first four (its fixtures place lightwheel accessories such as knife blocks), the worktop
+objects the last. `objs_worktop` downloads objaverse.zip (2.2 GB) but keeps only the six
+models (a few MB), outside the registry folders RoboCasa's own object draw lists, so that
+draw (`simulator/shared/robocasa_objects.py`) is the same as without them. `assets`
+fetches every source. Each source leaves a completion marker so a re-run is a no-op.
 """
 
 from __future__ import annotations
@@ -58,8 +64,42 @@ SOURCES = {
     "objs_objaverse": [(RC_REPO, "objaverse.zip", "objects", False)],
     "objs_aigen": [(RC_REPO, "aigen_objs.zip", "objects", False)],
     "objs_lightwheel": [(LW_REPO, "objects_lightwheel/", "objects/lightwheel", True)],
+    "objs_worktop": [],                # fetch_worktop()
 }
-DEFAULT = ("base", "tex", "fixtures", "objs_lightwheel")
+DEFAULT = ("base", "tex", "fixtures", "objs_lightwheel", "objs_worktop")
+#: where `objs_worktop` puts the six models, beside (not inside) the registries
+WORKTOP = "objects/worktop"
+
+
+def worktop_models() -> list[str]:
+    """The six worktop models' folders as objaverse.zip names them
+    ("objaverse/<category>/<model>")."""
+    sys.path.insert(0, str(ENGINE_ROOT.parent / "shared"))
+    import worktop_objects
+
+    return [Path(model["path"]).parent.relative_to(WORKTOP).as_posix()
+            for model in worktop_objects.MODELS["robocasa"].values()]
+
+
+def fetch_worktop() -> None:
+    """The six worktop models: copied from an installed objects/objaverse/, else
+    extracted alone from objaverse.zip."""
+    dest = ASSETS / WORKTOP
+    models = worktop_models()
+    have = ASSETS / "objects"
+    if all((have / m / "model.xml").is_file() for m in models):
+        for m in models:
+            shutil.rmtree(dest / m, ignore_errors=True)
+            shutil.copytree(have / m, dest / m)
+        return
+    zip_path = download(RC_REPO, "objaverse.zip")
+    with ZipFile(zip_path) as z:
+        members = [n for n in z.namelist() if any(n.startswith(m + "/") for m in models)]
+        missing = [m for m in models if not any(n.startswith(m + "/") for n in members)]
+        if missing:
+            raise SystemExit(f"objaverse.zip has no {', '.join(missing)}")
+        z.extractall(path=dest, members=members)
+    zip_path.unlink()
 
 
 def marker(name: str) -> Path:
@@ -112,6 +152,11 @@ def fetch(name: str) -> None:
         print(f">> {name}: already fetched", file=sys.stderr)
         return
     build_base()
+    if name == "objs_worktop":
+        print(f">> {name}: the six worktop objects' models", file=sys.stderr)
+        fetch_worktop()
+        marker(name).touch()
+        return
     for repo, fname, parent, is_prefix in SOURCES[name]:
         if is_prefix:
             from huggingface_hub import list_repo_files

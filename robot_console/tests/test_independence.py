@@ -4,6 +4,7 @@ the workspace's robot records -- not in its modules, profiles, page or launchers
 
 import ast
 import os
+import re
 
 import pytest
 
@@ -34,6 +35,20 @@ def test_no_file_cites_the_simulator_or_the_robot_records(path):
     text = open(path, encoding="utf-8").read()
     for word in WORDS:
         assert word not in text, f"{os.path.relpath(path, ROOT)} mentions {word}"
+
+
+#: Wording that takes a fact from the workspace's robot records instead of the pinned sources (root spec §1.4: the
+#: console derives its facts independently from the pinned authoritative sources).
+RECORD_WORDING = re.compile(r"\bthe record\b|\bthe record's\b|\bthe records\b|\brecorded interfaces?\b|"
+                            r"\brobot records?\b|\bcamera_boot rows?\b", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("path", console_files(), ids=lambda p: os.path.relpath(p, ROOT))
+def test_no_file_takes_its_facts_from_the_robot_records(path):
+    """Profiles, modules, page and launchers trace their facts to the pinned sources, never to "the record"."""
+    text = open(path, encoding="utf-8").read()
+    found = sorted({m.group(0) for m in RECORD_WORDING.finditer(text)})
+    assert not found, f"{os.path.relpath(path, ROOT)} cites the robot records: {found}"
 
 
 @pytest.mark.parametrize("path", [f for f in console_files() if f.endswith(".py")],

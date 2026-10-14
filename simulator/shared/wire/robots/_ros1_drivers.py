@@ -41,7 +41,8 @@ class StaticTransformPublisher:
     """tf's static_transform_publisher (ROS 1): the node's recorded transform on /tf at its
     recorded period, frame ids exactly as given (leading slash kept), each stamp dated one
     period ahead as the stock program does. Its loop is timed on a fixed schedule so the
-    recorded rate holds (the stock loop sleeps a full period after each send)."""
+    recorded rate holds (the stock loop sleeps a full period after each send, which in the
+    wire's container runs a 10 ms period at 86-88 Hz: `_plan.ros1_static_tf`)."""
 
     publishes = ("/tf",)
 
@@ -68,9 +69,23 @@ class UsbCam:
     Its CameraInfo is camera_info_manager's: the recorded calibration at start, and from a
     `set_camera_info` call on, the calibration that call sent -- camera_info_manager stores
     the request's camera_info (setCameraInfoService), answers success once it has saved it,
-    and usb_cam publishes it with every frame, header set to the frame's."""
+    and usb_cam publishes it with every frame, header set to the frame's.
+
+    Its CameraPublisher carries the image_transport plugins the record serves on
+    `<image>/<plugin>` (compressed, compressedDepth, theora: those the robot's image has
+    installed), each with its stock dynamic_reconfigure server in its namespace, its initial
+    config the record's values, and each encoding only while its own topic has a subscriber,
+    as image_transport publishes: compressed the frame as compressed_image_transport encodes it
+    ("rgb8; jpeg compressed bgr8", or png); compressedDepth nothing for an rgb8 frame but the
+    plugin's ROS_ERROR on /rosout; theora libtheora's packets as theora_image_transport makes
+    them (`_theora.TheoraPublisher`), its stream header to each new subscriber on connecting
+    (connectCallback)."""
 
     image_topic = None
+    CONFIGS = {"compressed": ("compressed_image_transport.cfg", "CompressedPublisherConfig"),
+               "compressedDepth": ("compressed_depth_image_transport.cfg",
+                                   "CompressedDepthPublisherConfig"),
+               "theora": ("theora_image_transport.cfg", "TheoraPublisherConfig")}
 
     def __init__(self, node, image_topic=None):
         self.node = node
@@ -82,8 +97,41 @@ class UsbCam:
         self.capturing = True
         self.info = fill_camera_info(node.new(self.cam["info_topic"]), self.cam) \
             if self.cam.get("info_topic") else None
+        base = self.cam["image_topic"]
+        rows = {t["name"]: t for t in common.served(node.iface.get("topics"))}
+        # the plugins the record serves on this camera, and their recorded initial config
+        self.plugins = {p: f"{base}/{p}" for p in self.CONFIGS if f"{base}/{p}" in rows}
+        self.config = {p: {r["name"].rsplit("/", 1)[1]: r["value"]
+                           for r in common.served(node.iface.get("parameters"))
+                           if r["name"].rpartition("/")[0] == t}
+                       for p, t in self.plugins.items()}
+        self.publishes |= set(self.plugins.values()) | {
+            f"{t}/{leaf}" for t in self.plugins.values()
+            for leaf in ("parameter_descriptions", "parameter_updates")}
+        self.serves = {f"{t}/set_parameters" for t in self.plugins.values()}
+        self.theora = None
 
     def start(self):
+        self._start_plugins()
+        self._start_render()
+
+    def _start_plugins(self):
+        import importlib
+
+        if not self.plugins:
+            return
+        from dynamic_reconfigure.server import Server
+
+        self.servers = []
+        for plugin, topic in self.plugins.items():
+            module, name = self.CONFIGS[plugin]
+            cfg = importlib.import_module(f"{module}.{name}")   # the generated config module
+            self.servers.append(Server(cfg, self._configurer(plugin), namespace=topic))
+        if "theora" in self.plugins:
+            topic = self.plugins["theora"]
+            self.node.pub[topic].impl.add_subscriber_listener(_TheoraHeaders(self))
+
+    def _start_render(self):
         c = self.cam
         self.node.link.subscribe("camera", float(c["rate"]), self._frame, camera=c["frame_id"],
                                  width=int(c["width"]), height=int(c["height"]), rgb=True)
@@ -104,6 +152,22 @@ class UsbCam:
         if info is not None:
             self.node.fill_header(info, c["info_topic"], h["stamp"])
             self.node.publish(c["info_topic"], info)
+        for plugin, topic in self.plugins.items():
+            if not self.node.pub[topic].get_num_connections():
+                continue
+            if plugin == "compressed":
+                self.node.publish(topic, compressed_image(self.node.new(topic, stamp=h["stamp"]),
+                                                          c, rgb, self.config[plugin]))
+            elif plugin == "compressedDepth":
+                import rospy
+
+                # compressed_depth_image_transport's codec: no depth encoding, an error and
+                # nothing published (codec.cpp L388-L391 in 1.14.0, L390-L393 in 1.15.0)
+                rospy.logerr("Compressed Depth Image Transport - Compression requires "
+                             "single-channel 32bit-floating point or 16bit raw depth images "
+                             f"(input format is: {c['encoding']}).")
+            elif plugin == "theora":
+                self._publish_theora(topic, h, rgb)
 
     def on_service(self, name, req):
         if name.endswith("stop_capture"):
@@ -128,11 +192,80 @@ class UsbCam:
         self.info = info      # one reference swap: a frame publishes the old or the new one
         return SetCameraInfoResponse(success=True, status_message="")
 
+    def _configurer(self, plugin):
+        def configure(config, level):
+            self.config[plugin].update({k: config[k] for k in self.config[plugin] if k in config})
+            if plugin == "theora":
+                if self.theora is None:
+                    from robots._theora import TheoraPublisher
+
+                    self.theora = TheoraPublisher()
+                config = self.theora.configure(config)
+            return config
+        return configure
+
+    def _publish_theora(self, topic, h, rgb):
+        header = self.node.new(self.cam["image_topic"], stamp=h["stamp"]).header
+        header.frame_id = self.cam["frame_id"]
+        for p in self.theora.encode(header, rgb):
+            self.node.publish(topic, self._packet_msg(topic, p))
+
+    def _packet_msg(self, topic, p):
+        msg = self.node.new(topic)
+        msg.header = p["header"]
+        msg.data = p["data"]
+        msg.b_o_s, msg.e_o_s = p["b_o_s"], p["e_o_s"]
+        msg.granulepos, msg.packetno = p["granulepos"], p["packetno"]
+        return msg
+
+
+class _TheoraHeaders:
+    """theora_image_transport's connectCallback: the stream's header packets to each new
+    subscriber alone (rospy's per-peer publish)."""
+
+    def __init__(self, cam):
+        self.cam = cam
+
+    def peer_subscribe(self, topic_name, topic_publish, peer_publish):
+        th = self.cam.theora
+        for p in (th.stream_header if th is not None else []):
+            peer_publish(self.cam._packet_msg(self.cam.plugins["theora"], p))
+
+    def peer_unsubscribe(self, topic_name, num_peers):
+        pass
+
+
+def compressed_image(msg, cam: dict, rgb, config: dict):
+    """compressed_image_transport's encoding of an rgb8 frame: the frame's header, format
+    "<encoding>; <jpeg|png> compressed bgr8" and the frame converted to bgr8, as JPEG with
+    the configured quality (progressive, optimize, restart interval) or as PNG at
+    png_level."""
+    import cv2
+
+    bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+    if config.get("format") == "png":
+        kind = "png"
+        ok, buf = cv2.imencode(".png", bgr, [cv2.IMWRITE_PNG_COMPRESSION, int(config["png_level"])])
+    else:
+        kind = "jpeg"
+        ok, buf = cv2.imencode(".jpg", bgr, [
+            cv2.IMWRITE_JPEG_QUALITY, int(config["jpeg_quality"]),
+            cv2.IMWRITE_JPEG_PROGRESSIVE, int(bool(config["jpeg_progressive"])),
+            cv2.IMWRITE_JPEG_OPTIMIZE, int(bool(config["jpeg_optimize"])),
+            cv2.IMWRITE_JPEG_RST_INTERVAL, int(config["jpeg_restart_interval"])])
+    if not ok:
+        raise RuntimeError(f"{kind} encoding failed")
+    msg.header.frame_id = cam["frame_id"]
+    msg.format = f"{cam['encoding']}; {kind} compressed bgr8"
+    msg.data = buf.tobytes()
+    return msg
+
 
 class YdLidar:
     """ydlidar_ros_driver: /scan and /point_cloud from the simulation's planar ray
     cast at the lidar site, with the driver's recorded geometry and conventions
-    (ignore_array sectors and invalid returns reported as recorded).
+    (ignore_array sectors and invalid returns reported as recorded): one ray per cell of the
+    recorded `samples`, evenly over angle_min..angle_max, the scan period as scan_time.
 
     Intensities as the record's lidar row states them (`intensity`: the value at a return
     and where there is none): `intensities` as many as `ranges`, the valid value where a
@@ -152,14 +285,20 @@ class YdLidar:
                        for i in range(0, len(vals) - 1, 2)]
         self.scanning = True
         self.intensity = self.row.get("intensity")
+        self.n = int(self.row["samples"])
 
     def start(self):
         r = self.row
-        self.n = int(r["samples"])
+        lo, hi, count = self._rays()
         self.node.link.subscribe("lidar", float(r["scan_rate"]), self._scan,
-                                 site=r["frame_id"].lstrip("/"), angle_min=float(r["angle_min"]),
-                                 angle_max=float(r["angle_max"]), samples=self.n,
-                                 range_min=float(r["range_min"]), range_max=float(r["range_max"]))
+                                 site=r["frame_id"].lstrip("/"), angle_min=lo, angle_max=hi,
+                                 samples=count, range_min=float(r["range_min"]),
+                                 range_max=float(r["range_max"]))
+
+    def _rays(self):
+        """The rays the simulation casts (first angle, last angle, count; evenly spaced)."""
+        r = self.row
+        return float(r["angle_min"]), float(r["angle_max"]), self.n
 
     def _scan(self, h, payload):
         if not self.scanning:
@@ -174,22 +313,32 @@ class YdLidar:
         for lo, hi in self.ignore:
             out[(ang >= lo) & (ang <= hi)] = 0.0
         period = 1.0 / float(r["scan_rate"])
+        ok = self._returns(out)
+        self._publish(h, inc, period, period / self.n, out, ang[ok], out[ok],
+                      [float(i * period / self.n) for i in np.nonzero(ok)[0]])
+
+    def _publish(self, h, inc, scan_time, time_increment, ranges, pt_angles, pt_ranges,
+                 pt_stamps):
+        """/scan of these cells with this angle_increment and timing, and /point_cloud of the
+        driver's points (angle, range and `stamps` channel value of each)."""
+        r = self.row
         msg = self.node.new(r["topic"], stamp=h["stamp"])
         msg.header.frame_id = r["frame_id"]
-        msg.angle_min, msg.angle_max, msg.angle_increment = amin, amax, inc
-        msg.scan_time = period
-        msg.time_increment = period / self.n
+        msg.angle_min, msg.angle_max = float(r["angle_min"]), float(r["angle_max"])
+        msg.angle_increment = inc
+        msg.scan_time = scan_time
+        msg.time_increment = time_increment
         msg.range_min, msg.range_max = float(r["range_min"]), float(r["range_max"])
-        msg.ranges = out.astype(np.float32).tolist()
+        msg.ranges = ranges.astype(np.float32).tolist()
         if self.intensity is None:
             msg.intensities = []
         else:
-            ok = self._returns(out)
+            ok = self._returns(ranges)
             msg.intensities = np.where(ok, float(self.intensity["valid"]),
                                        float(self.intensity["invalid"])).astype(np.float32).tolist()
         self.node.publish(r["topic"], msg)
         if "/point_cloud" in self.node.pub:
-            self._cloud(h, ang, out)
+            self._cloud(h, pt_angles, pt_ranges, pt_stamps)
 
     def _returns(self, ranges):
         """The indices where the scan reports a range (within range_min..range_max)."""
@@ -197,21 +346,18 @@ class YdLidar:
         return np.isfinite(ranges) & (ranges >= float(r["range_min"])) & \
             (ranges <= float(r["range_max"]))
 
-    def _cloud(self, h, ang, ranges):
+    def _cloud(self, h, ang, ranges, stamps):
         r = self.row
-        ok = self._returns(ranges)
         pc = self.node.new("/point_cloud", stamp=h["stamp"])
         pc.header.frame_id = r["frame_id"]
         from geometry_msgs.msg import Point32
         from sensor_msgs.msg import ChannelFloat32
 
-        xs, ys = ranges[ok] * np.cos(ang[ok]), ranges[ok] * np.sin(ang[ok])
+        xs, ys = ranges * np.cos(ang), ranges * np.sin(ang)
         pc.points = [Point32(float(x), float(y), 0.0) for x, y in zip(xs, ys)]
-        period = 1.0 / float(r["scan_rate"])
-        idx = np.nonzero(ok)[0]
         level = float(self.intensity["valid"]) if self.intensity is not None else 0.0
-        pc.channels = [ChannelFloat32("intensities", [level] * len(idx)),
-                       ChannelFloat32("stamps", [float(i * period / self.n) for i in idx])]
+        pc.channels = [ChannelFloat32("intensities", [level] * len(stamps)),
+                       ChannelFloat32("stamps", list(stamps))]
         self.node.publish("/point_cloud", pc)
 
     def on_service(self, name, req):

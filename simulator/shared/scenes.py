@@ -36,12 +36,17 @@ ROBOCASA_LAYOUTS = (1, 60)
 ROBOCASA_STYLES = (1, 60)
 
 #: The `test` scene: one MJCF, identical on both engines. A 12 m x 12 m floor and one
-#: 1.20 m x 0.80 m worktop whose top is at 0.75 m, 1.5 m in front of the origin.
+#: 1.20 m x 0.80 m worktop whose top is at 0.75 m, 1.5 m in front of the origin. Multi-point
+#: convex collision is on, as on both engines' household scenes: the worktop objects
+#: (`worktop_objects.py`) collide on convex pieces, and a single contact point per piece
+#: let the bowl and mug creep on the top.
 TEST_WORKTOP_TOP = 0.75
 TEST_SCENE_XML = f"""
 <mujoco model="test_scene">
   <compiler angle="radian"/>
-  <option timestep="0.002" integrator="implicitfast"/>
+  <option timestep="0.002" integrator="implicitfast">
+    <flag multiccd="enable"/>
+  </option>
   <visual>
     <headlight ambient="0.35 0.35 0.35" diffuse="0.5 0.5 0.5" specular="0.1 0.1 0.1"/>
     <global offwidth="1920" offheight="1080"/>

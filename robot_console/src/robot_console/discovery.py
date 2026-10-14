@@ -90,11 +90,12 @@ def fetch_graph(rb: Rosbridge, timeout: float = 5.0) -> Graph:
             distro = str(v.get("distro", ""))
         except (ServiceError, TimeoutError, TransportError, ValueError):
             pass
-    # Service types, pipelined; infrastructure services are skipped (never part of a robot).
+    # Service types, pipelined; infrastructure services are skipped (never part of a robot). Before the dialect is
+    # known only what is infrastructure on both dialects is skipped; the rest is dropped once it is known.
     services: Dict[str, str] = {}
     futs: Dict[str, concurrent.futures.Future] = {}
     for s in services_list:
-        if d.is_infrastructure(s, "service"):
+        if d.is_infrastructure(s, "service", dia):
             continue
         futs[s] = rb.call_service_async("/rosapi/service_type", {"service": s})
     for s, f in futs.items():
@@ -107,6 +108,7 @@ def fetch_graph(rb: Rosbridge, timeout: float = 5.0) -> Graph:
     if dia is None:
         for t in services.values():
             dia = d.type_dialect(t) or dia
+        services = {s: t for s, t in services.items() if not d.is_infrastructure(s, "service", dia)}
     actions: Dict[str, Optional[str]] = {}
     parts: Set[str] = set()
     if dia == d.ROS1:
@@ -201,7 +203,7 @@ def validate(p: Profile, ns: str, g: Graph) -> Validation:
     nsp = f"/{ns.strip('/')}/" if ns else None
     for kind, table in (("topic", g.topics), ("service", g.services), ("action", g.actions)):
         for name in table:
-            if name in claimed or d.is_infrastructure(name, kind):
+            if name in claimed or d.is_infrastructure(name, kind, g.dialect or p.dialect):
                 continue
             if name in g.action_parts and any(name.startswith(a + "/") for a in claimed):
                 continue

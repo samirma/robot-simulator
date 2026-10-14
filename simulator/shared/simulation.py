@@ -339,11 +339,20 @@ class Simulation:
 
     def _staging_of(self, inst) -> dict:
         """The worktop objects an arm stands among, as staged (`staged`: {name: {body,
-        pos, quat}}), and the scene objects cleared for them (`cleared`: body names)."""
+        pos, quat}}), and every scene object that stays cleared for them (`cleared`: body
+        names). For an arm placed away from the scene's staging spot, the six objects are
+        the scene's, moved to it: what the scene cleared for them at start stays cleared
+        while they stand around the arm, so it comes first, then what was cleared for the
+        arm (which alone returns when the arm is removed)."""
         st = inst.staging
         if st is None and inst.info.get("at_scene_objects"):
             st = self.world.scene_staging
-        return _staging_row(st)
+        row = _staging_row(st)
+        scene = self.world.scene_staging
+        if inst.staging is not None and scene is not None:
+            at_start = list(scene.cleared)
+            row["cleared"] = at_start + [n for n in row["cleared"] if n not in at_start]
+        return row
 
     def op_robots(self, conn, h, p):
         return {"robots": self._robot_rows(), "starting": self.starting}
@@ -570,7 +579,8 @@ class Simulation:
                     b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
                     if b >= 0:
                         pts.append(d.xpos[b])
-                        own = own | {b}
+                # the objects' engine models (their geoms) are on the bodies inside them
+                own = own | set(worktop_objects.staged_bodies(m))
             lo, hi = np.min(pts, axis=0), np.max(pts, axis=0)
             centre = (lo + hi) / 2
             size = max(float(np.linalg.norm(hi - lo)), 0.25)
@@ -652,6 +662,14 @@ class Simulation:
                 raise KeyError(f"no actuator {name!r}")
             values[pre + name] = float(v)
         self.world.set_ctrl(values)
+        return {}
+
+    def op_power(self, conn, h, p):
+        """Unpower (`on` false) or re-power one actuator by name: unpowered, it applies no
+        force until it is powered again (World.set_power) -- a servo whose torque is off.
+        Its control target is kept."""
+        inst = self._wire(conn)
+        self.world.set_power(inst.prefix + h["actuator"], bool(h["on"]))
         return {}
 
     def op_subscribe(self, conn, h, p):
@@ -942,6 +960,8 @@ def run_viewer(sim: Simulation):
         # A scene solved by constraint island (RoboCasa, `scenes.solve_by_island`) would be
         # drawn island-coloured -- flat colours, no textures -- with this flag at its default
         handle.opt.flags[mujoco.mjtVisFlag.mjVIS_ISLAND] = 0
+        # sites are markers, not surfaces (sensors.py draws none either)
+        handle.opt.sitegroup[:] = 0
     # the opening view, then whatever view the user had when a robot reloads the model
     keeper = CameraKeeper(overview_camera(sim), time.monotonic())
     with handle.lock():

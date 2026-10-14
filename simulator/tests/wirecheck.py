@@ -510,24 +510,43 @@ def measure_on_graph(container: str, rid: str, topics, seconds: float) -> dict:
         args = [f"{t}={types[t]}" for t in topics]
     # one probe process per topic, all at once: a single subscriber process serving every
     # stream of a robot would add its own scheduling jitter to the gaps it measures
-    procs = []
-    for a in args:
-        cmd = (f"source /opt/ros/{distro}/setup.bash; for f in /opt/rsim_ws/install/setup.bash "
-               f"/opt/rsim_ws/devel/setup.bash /home/ubuntu/ros_ws/devel/setup.bash; do "
-               f"[ -f $f ] && source $f; done; "
-               f"RSIM_PROBE_WARMUP={PROBE_WARMUP_S} python3 {probe} {seconds} {a}")
-        procs.append(subprocess.Popen(["docker", "exec", container, "bash", "-c", cmd],
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+    def run(probe_args):
+        procs = []
+        for a in probe_args:
+            cmd = (f"source /opt/ros/{distro}/setup.bash; for f in /opt/rsim_ws/install/setup.bash "
+                   f"/opt/rsim_ws/devel/setup.bash /home/ubuntu/ros_ws/devel/setup.bash; do "
+                   f"[ -f $f ] && source $f; done; "
+                   f"RSIM_PROBE_WARMUP={PROBE_WARMUP_S} python3 {probe} {seconds} {a}")
+            procs.append(subprocess.Popen(["docker", "exec", container, "bash", "-c", cmd],
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          text=True))
+        got_all = []
+        for p in procs:
+            out, err = p.communicate(timeout=seconds + 90)
+            lines = [l for l in out.splitlines() if l.startswith("{")]
+            if not lines:
+                raise RuntimeError(f"rate probe failed: {err[-2000:]}")
+            got_all.append(json.loads(lines[-1]))
+        return got_all
+
     merged = {"window": seconds, "times": {}, "stamps": {}}
-    for p in procs:
-        out, err = p.communicate(timeout=seconds + 90)
-        lines = [l for l in out.splitlines() if l.startswith("{")]
-        if not lines:
-            raise RuntimeError(f"rate probe failed: {err[-2000:]}")
-        got = json.loads(lines[-1])
-        merged["window"] = min(merged["window"], got["window"]) if merged["times"] else got["window"]
-        merged["times"].update(got["times"])
-        merged["stamps"].update(got.get("stamps", {}))
+
+    def merge(results):
+        for got in results:
+            merged["window"] = min(merged["window"], got["window"]) if merged["times"] \
+                else got["window"]
+            merged["times"].update(got["times"])
+            merged["stamps"].update(got.get("stamps", {}))
+
+    merge(run(args))
+    # A ROS 2 probe whose subscription never matched its publisher (DDS discovery among the
+    # many probe participants started at once, seen on the reBot: one topic, a different one
+    # each run, with no message while the others, published by the same call, arrive) is
+    # measured again, alone; a topic that is really silent stays silent and fails.
+    if iface["dialect"] == "ros2":
+        silent = [a for a, t in zip(args, topics) if not merged["times"].get(t)]
+        if silent:
+            merge(run(silent))
     return merged
 
 

@@ -124,18 +124,25 @@ def make_node(monkeypatch):
     return make
 
 
-def test_app_set_running_false_stops_the_gait(make_node):
-    node, rospy = make_node("/app")
-    handler = rospy.services["/app/set_running"]
-    res = handler(Msg(data=False))
-    assert rospy.proxies == [("/walking/command", ("stop",))]
-    assert res.success is False                 # the node answers success = req.data
-    assert handler(Msg(data=True)).success is False   # refused in `idle`
-    assert len(rospy.proxies) == 1
-    for topic in ("/walking/set_param", "/ros_robot_controller/bus_servo/set_position",
-                  "/ros_robot_controller/set_buzzer", "/ros_robot_controller/set_rgb",
-                  "/color_detection/update_detect"):
-        assert topic in node.pub, topic          # recorded internal publishers
+def test_the_app_is_the_vendors_node(monkeypatch):
+    """/app is start.launch's app_node.py itself, run unchanged with the environment it reads
+    (speaker_language), started after the nodes whose services it waits for; the wire
+    simulates no /app behaviour of its own."""
+    monkeypatch.setenv("RSIM_ROBOT", "ainex")
+    import common
+    import registry
+    from robots import ainex
+
+    plan = ainex.plan(registry.get("ainex"), common.interface(registry.get("ainex")), {})
+    labels = [label for label, _ in plan.procs]
+    cmd = dict(plan.procs)["/app"]
+    assert cmd[:2] == ["bash", "-c"]
+    assert "export speaker_language=English;" in cmd[2]
+    assert "$(rospack find ainex_app)/scripts/app_node.py __name:=app" in cmd[2]
+    assert labels.index("/app") > max(labels.index(n) for n in ("/sensor", "/ainex_controller",
+                                                                "/ros_robot_controller"))
+    assert "/app" not in ainex.BEHAVIOURS
+    assert not any("ros1_node.py" in " ".join(c) and c[-1] == "/app" for c in dict(plan.procs).values())
 
 
 def test_sensor_button_stream_follows_enable(make_node):
@@ -154,37 +161,81 @@ def test_sensor_button_stream_follows_enable(make_node):
     assert len(pub.sent) == 2
 
 
-def test_detection_image_result_after_enter(make_node):
-    """<node>/image_result after enter: the undrawn frame, rgb8, with the recorded frame id
-    (the node's name) and stamped with its publish time, as the vendor's cv2_image2ros
-    stamps it (the record); nothing on /object/pixel_coords."""
-    import time
+def test_the_detectors_are_the_vendors_nodes(monkeypatch):
+    """/color_detection and /face_detect are start.launch's color_detection_node.py and
+    face_detect_node.py, run unchanged; the wire simulates no detector behaviour of its
+    own. The colour detector's lab_config.yaml (in no pinned source) is written before the
+    graph starts with the structure the node reads -- lab_config['lab']['Mono'] -- and no
+    colour name in it; the face detector runs with the image's pinned mediapipe on its path."""
+    import subprocess
 
+    import yaml
+
+    monkeypatch.setenv("RSIM_ROBOT", "ainex")
+    import common
+    import registry
+    from robots import ainex
+
+    plan = ainex.plan(registry.get("ainex"), common.interface(registry.get("ainex")), {})
+    procs = dict(plan.procs)
+    for node, script in (("/color_detection", "color_detection/color_detection_node.py"),
+                         ("/face_detect", "face_detect/face_detect_node.py")):
+        assert node not in ainex.BEHAVIOURS
+        cmd = procs[node]
+        assert cmd[:2] == ["bash", "-c"] and "ros1_node.py" not in cmd[2]
+        assert f"exec python3 $(rospack find ainex_example)/scripts/{script} " \
+               f"__name:={node[1:]}" in cmd[2]
+    assert f"export PYTHONPATH={ainex.MEDIAPIPE}:$PYTHONPATH;" in procs["/face_detect"][2]
+    assert "PYTHONPATH" not in procs["/color_detection"][2]
+    [write] = [s for s in plan.prepare if str(ainex.LAB_CONFIG) in s]
+    out = subprocess.run(["bash", "-c", write.replace(str(ainex.LAB_CONFIG), "/dev/stdout")
+                          .replace(f"mkdir -p {ainex.LAB_CONFIG.parent} && ", "")],
+                         capture_output=True, text=True, check=True).stdout
+    assert yaml.safe_load(out) == {"lab": {"Mono": {}}}
+
+
+def test_joystick_control_is_the_vendors_node(monkeypatch):
+    """/joystick_control is joystick_control.launch's joystick_control.py itself, run unchanged
+    under its recorded name, its Board the board's outputs alone (it opens the board only for
+    the start button's buzzer), after the gait engine its GaitManager drives; the wire
+    simulates no /joystick_control behaviour of its own."""
+    monkeypatch.setenv("RSIM_ROBOT", "ainex")
+    import common
+    import registry
+    from robots import ainex
+
+    plan = ainex.plan(registry.get("ainex"), common.interface(registry.get("ainex")), {})
+    labels = [label for label, _ in plan.procs]
+    cmd = dict(plan.procs)["/joystick_control"]
+    assert cmd[:2] == ["bash", "-c"] and "ros1_node.py" not in cmd[2]
+    assert cmd[2].startswith(f"exec python3 {ainex.HERE / 'sim_libs' / 'run_with_fakes.py'} "
+                             "ros_robot_controller.ros_robot_controller_sdk=ainex_board_outputs "
+                             "-- $(rospack find ainex_peripherals)/scripts/joystick_control.py "
+                             "__name:=joystick_control")
+    assert labels.index("/joystick_control") > labels.index("/ainex_controller")
+    assert "/joystick_control" not in ainex.BEHAVIOURS
+
+
+def test_the_board_joystick_control_opens_needs_no_simulation(monkeypatch):
+    """The Board joystick_control.py opens takes its buzzer command (start, #L131) and does
+    nothing, as the board node's simulated board does; it opens no link to the simulation and
+    has no servo, IMU or button of its own -- those are the board node's."""
     import common
 
-    rows = {t["name"]: t for t in common.interface(common.owner())["topics"]}
-    for name in ("/color_detection", "/face_detect"):
-        node, rospy = make_node(name)
-        assert "/camera/image_raw" not in rospy.subs
-        rospy.services[f"{name}/enter"](Msg())
-        [sub] = rospy.subs["/camera/image_raw"]
-        frame = Msg(height=2, width=3, encoding="rgb8", data=b"\x01" * 18)
-        frame.header.stamp = 42.0
-        t0 = time.time()
-        sub.cb(frame)
-        [pub] = rospy.pubs[f"{name}/image_result"]
-        out = pub.sent[-1]
-        assert (out.height, out.width, out.encoding, out.step) == (2, 3, "rgb8", 9)
-        assert out.data == frame.data and t0 <= out.header.stamp <= time.time()
-        assert out.header.frame_id == rows[f"{name}/image_result"]["frame_id"] == name.lstrip("/")
-        assert not any(p.sent for p in rospy.pubs.get("/object/pixel_coords", []))
-        rospy.services[f"{name}/exit"](Msg())
-        assert not sub.alive
-        rospy.subs.clear()
-        rospy.pubs.clear()
+    def no_link(*a, **k):
+        raise AssertionError("the outputs board opened a link to the simulation")
 
-
-def test_joystick_control_discovery(make_node):
-    node, rospy = make_node("/joystick_control")
-    assert "/walking/set_param" in node.pub
-    assert "/joy" in rospy.subs
+    monkeypatch.setattr(common, "SimLink", no_link)
+    monkeypatch.delitem(sys.modules, "ainex_board_outputs", raising=False)
+    sys.path.insert(0, str(SHARED / "wire" / "robots" / "sim_libs"))
+    try:
+        import ainex_board
+        import ainex_board_outputs
+    finally:
+        sys.path.remove(str(SHARED / "wire" / "robots" / "sim_libs"))
+    board = ainex_board_outputs.Board()
+    assert board.set_buzzer(1900, 0.1, 0.05, 1) is None
+    assert ainex_board_outputs.Board is ainex_board.Outputs
+    assert issubclass(ainex_board.Board, ainex_board.Outputs)
+    assert not any(hasattr(board, m) for m in ("bus_servo_set_position", "get_imu",
+                                               "get_button", "enable_reception"))

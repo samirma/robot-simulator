@@ -234,31 +234,49 @@ def test_arm_camera_plugins_are_the_records(monkeypatch):
     assert [m.data for m in peer] == [b"\x80theora"]
 
 
-def test_arm_camera_renders_while_capturing_and_listened(monkeypatch):
-    """Rendered at start to warm the stream, then only while usb_cam captures and one of its
-    topics has a subscriber: a subscriber's connection starts it at once, its leaving and
-    stop_capture stop it; the render thread uses the node's own link throughout."""
-    import time
-
+def test_arm_camera_renders_while_capturing(monkeypatch):
+    """Rendered from the start while usb_cam captures, whether or not anyone subscribes (the
+    record: published whether or not anyone subscribes), and each frame published; only
+    stop_capture stops it, and start_capture starts it again; the render thread uses the
+    node's own link throughout."""
     rid, node, rospy = _rosmaster(None, monkeypatch)
     cam, link = node.behaviour, rospy.link
     assert cam.link is link
-    assert _until(lambda: len(link.subs) == 1)         # warming
-    h, w = int(cam.cam["height"]), int(cam.cam["width"])
-    for i in range(cam.WARM_FRAMES):
-        cam._frame({"height": h, "width": w, "stamp": 1.0 + i}, bytes(h * w * 3))
-    assert _until(lambda: not link.subs)               # nobody listens
+    assert _until(lambda: len(link.subs) == 1)         # capturing, nobody subscribed
     [pub] = rospy.pubs["/usb_cam/image_raw"]
-    pub.connections = 1
-    t0 = time.monotonic()
-    for listener in pub.listeners:
+    assert pub.connections == 0
+    h, w = int(cam.cam["height"]), int(cam.cam["width"])
+    cam._frame({"height": h, "width": w, "stamp": 1.0}, bytes(h * w * 3))
+    assert len(pub.sent) == 1
+    for listener in pub.listeners:                     # a subscriber changes nothing
         listener.peer_subscribe("/usb_cam/image_raw", None, None)
-    assert _until(lambda: len(link.subs) == 1, 0.5) and time.monotonic() - t0 < 0.1
+        listener.peer_unsubscribe("/usb_cam/image_raw", 0)
+    assert _until(lambda: len(link.subs) == 1) and not link.ended
     rospy.services["/usb_cam/stop_capture"](types.SimpleNamespace())
     assert _until(lambda: not link.subs)               # usb_cam stopped capturing
+    cam._frame({"height": h, "width": w, "stamp": 2.0}, bytes(h * w * 3))
+    assert len(pub.sent) == 1                          # a frame in flight is dropped
     rospy.services["/usb_cam/start_capture"](types.SimpleNamespace())
     assert _until(lambda: len(link.subs) == 1)
-    pub.connections = 0
-    for listener in pub.listeners:
-        listener.peer_unsubscribe("/usb_cam/image_raw", 0)
-    assert _until(lambda: not link.subs)
+
+
+def test_myagv_camera_carries_the_plugins_of_its_robot_image(monkeypatch):
+    """The myAGV's /usb_cam carries the image_transport plugins its robot image ships
+    (image_transport_plugins 1.14.0; robots_specs/myagv/ros.yml), each with its stock
+    dynamic_reconfigure server in its namespace and the record's initial config (compressedDepth
+    png_level 9, that release's default); compressed publishes each frame while subscribed, in the
+    camera's frame."""
+    rid, node, rospy = _make("myagv", monkeypatch)
+    cam = node.behaviour
+    assert set(cam.plugins) == {"compressed", "compressedDepth", "theora"}
+    assert {s.namespace for s in rospy.servers} == {"/usb_cam/image_raw/compressed",
+                                                    "/usb_cam/image_raw/compressedDepth",
+                                                    "/usb_cam/image_raw/theora"}
+    assert cam.config["compressedDepth"]["png_level"] == 9
+    assert cam.config["compressed"]["jpeg_quality"] == 80
+    h, w = int(cam.cam["height"]), int(cam.cam["width"])
+    [pub] = rospy.pubs["/usb_cam/image_raw/compressed"]
+    pub.connections = 1
+    cam._frame({"height": h, "width": w, "stamp": 2.0}, bytes(h * w * 3))
+    msg = pub.sent[-1]
+    assert msg.format == "rgb8; jpeg compressed bgr8" and msg.header.frame_id == "camera_link"

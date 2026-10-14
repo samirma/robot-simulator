@@ -38,26 +38,46 @@ def test_passes_on_matching_wire(fake, pid):
 
 
 def test_wrist_camera_is_live_when_present(fake):
-    """The reBot's D405 colour and depth streams (global names, served by the record, so required): live when the
-    wire has them (the 16UC1 depth frames decode with the profile's scale), and its sensors' topics are plain profile
-    rows that the check validates and never subscribes to."""
+    """The reBot's optional D405 colour and depth streams (global names; the camera boot beside the bringup starts
+    them): live when the wire has them (the 16UC1 depth frames decode with the profile's scale), and its sensors'
+    topics are plain profile rows that the check validates and never subscribes to."""
     p = load("rebot_b601_rs")
-    srv = fake(wire_spec(p))
+    srv = fake(wire_spec(p, include_optional=True))
     code, out = fleet("--url", srv.url, "--expect", "rebot_b601_rs")
     assert code == 0, out
-    assert "camera /camera/camera/color/image_raw: LIVE" in out and out.rstrip().endswith("PASS"), out
-    assert "camera /camera/camera/aligned_depth_to_color/image_raw: LIVE" in out, out
+    assert "camera /camera/camera/color/image_raw (optional): LIVE" in out and out.rstrip().endswith("PASS"), out
+    assert "camera /camera/camera/aligned_depth_to_color/image_raw (optional): LIVE" in out, out
     assert srv.command_ops() == []
     subscribed = {o["topic"] for o in srv.ops_of("subscribe")}
     assert subscribed == {"/camera/camera/color/image_raw", "/camera/camera/aligned_depth_to_color/image_raw"}, subscribed
 
 
-def test_missing_wrist_camera_fails(fake):
-    """The record serves the D405's colour stream (not optional), so a wire without it fails validation."""
+def test_missing_wrist_camera_is_reported_and_passes(fake):
+    """The D405 is an optional add-on (console spec §1.1, §2.4): a reBot without it passes typed validation, and the
+    check reports both of its streams as optional and missing, naming the camera boot that starts them."""
     p = load("rebot_b601_rs")
-    srv = fake(drop(wire_spec(p), "/camera/camera/color/image_raw"))
+    srv = fake(wire_spec(p))                       # the bringup alone: no camera boot
     code, out = fleet("--url", srv.url, "--expect", "rebot_b601_rs")
-    assert code != 0 and "camera /camera/camera/color/image_raw: MISSING" in out, out
+    assert code == 0 and out.rstrip().endswith("PASS"), out
+    assert "typed validation PASS" in out, out
+    for topic in ("/camera/camera/color/image_raw", "/camera/camera/aligned_depth_to_color/image_raw"):
+        line = next(x for x in out.splitlines() if f"camera {topic} (optional): MISSING" in x)
+        assert "rs_launch.py align_depth.enable:=true" in line, line
+    srv = fake(drop(wire_spec(p, include_optional=True), "/camera/camera/color/image_raw"))   # depth only
+    code, out = fleet("--url", srv.url, "--expect", "rebot_b601_rs")
+    assert code == 0 and "camera /camera/camera/color/image_raw (optional): MISSING" in out, out
+    assert "camera /camera/camera/aligned_depth_to_color/image_raw (optional): LIVE" in out, out
+
+
+def test_myagv_without_its_camera_boot_passes(fake):
+    """The myAGV's usb_cam camera boot runs beside its authoritative boot, so its rows are optional (console spec
+    §1.1): a myAGV without it passes, its two cameras reported optional and missing with the launch that starts them."""
+    srv = fake(wire_spec(load("myagv")))
+    code, out = fleet("--url", srv.url, "--expect", "myagv")
+    assert code == 0 and "robot myagv: typed validation PASS" in out and out.rstrip().endswith("PASS"), out
+    for topic in ("/usb_cam/image_raw", "/usb_cam/image_raw/compressed"):
+        line = next(x for x in out.splitlines() if f"camera {topic} (optional): MISSING" in x)
+        assert "rosrun usb_cam usb_cam_node" in line, line
 
 
 def test_x3_cameras_are_sampled_briefly_at_their_rate_cap(fake):
@@ -93,7 +113,10 @@ def test_x3_cameras_are_sampled_briefly_at_their_rate_cap(fake):
         assert off["_t"] - sub["_t"] < 2 * c.throttle_ms() / 1000 + 1.5, c.topic
     srv.frame_encoding["/camera/ir/image_raw"] = "rgb8"            # not a single-channel infrared frame
     code, out = fleet("--url", srv.url, "--expect", "rosmaster_x3_plus")
-    assert "camera /camera/ir/image_raw (optional): UNSUPPORTED" in out, out
+    line = next(x for x in out.splitlines() if "camera /camera/ir/image_raw (optional):" in x)
+    assert line.endswith(": STALE - no frame could be shown within 4.5 s: frames arrive in a form the profile does not "
+                         "document: unsupported encoding 'rgb8' (profile documents mono16)"), line
+    assert code == 0, out                                         # an optional camera does not fail the check
     srv2 = fake(wire_spec(p))
     srv2.paused.add("/camera/ir/image_raw")                       # the driver ran without IR: advertised, silent
     code, out = fleet("--url", srv2.url, "--expect", "rosmaster_x3_plus")
@@ -101,14 +124,15 @@ def test_x3_cameras_are_sampled_briefly_at_their_rate_cap(fake):
     assert "camera /camera/ir/image_raw (optional): SILENT" in out and "restarted without it" in out, out
 
 
-def test_depth_camera_frame_of_another_encoding_fails(fake):
+def test_depth_camera_frame_of_another_encoding_is_unsupported(fake):
     """A depth camera documents 16UC1 only: a depth frame in another encoding is reported unsupported."""
     p = load("rebot_b601_rs")
-    srv = fake(wire_spec(p))
+    srv = fake(wire_spec(p, include_optional=True))
     srv.frame_encoding["/camera/camera/aligned_depth_to_color/image_raw"] = "mono8"
     code, out = fleet("--url", srv.url, "--expect", "rebot_b601_rs")
-    assert "camera /camera/camera/aligned_depth_to_color/image_raw: UNSUPPORTED" in out, out
-    assert "camera /camera/camera/color/image_raw: LIVE" in out, out
+    assert "camera /camera/camera/aligned_depth_to_color/image_raw (optional): STALE - no frame could be shown" in out, out
+    assert "frames arrive in a form the profile does not document: unsupported encoding 'mono8'" in out, out
+    assert "camera /camera/camera/color/image_raw (optional): LIVE" in out, out
 
 
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
@@ -185,11 +209,52 @@ def test_stale_camera_fails(fake):
 
 
 def test_unsupported_encoding_is_not_live(fake):
+    """Frames in an encoding the profile does not document are no current frame: the required camera is reported
+    stale, with the reason, and fails the check."""
     p = load("ainex")
     srv = fake(wire_spec(p))
     srv.frame_encoding["/camera/image_raw"] = "bgr8"      # the profile documents rgb8 only
     code, out = fleet("--url", srv.url, "--expect", "ainex")
-    assert code != 0 and "UNSUPPORTED" in out, out
+    assert code != 0 and "camera /camera/image_raw: STALE - no frame could be shown" in out, out
+    assert "unsupported encoding 'bgr8' (profile documents rgb8)" in out, out
+
+
+LABELS = ("LIVE", "STALE", "SILENT", "MISSING")
+
+
+@pytest.mark.parametrize("pid", SUPPORTED_IDS)
+def test_every_camera_is_reported_with_one_of_the_four_labels(fake, pid):
+    """Console spec §2.4: each profile camera is reported as live, stale, silent or missing, whatever happens to its
+    stream (here every camera's frames come in an encoding no profile camera documents: none is live)."""
+    p = load(pid)
+    srv = fake(wire_spec(p, include_optional=True))
+    for c in p.cameras:
+        srv.frame_encoding[c.topic] = "yuv422" if not c.compressed else "gif"
+    code, out = fleet("--url", srv.url, "--expect", pid)
+    lines = [x for x in out.splitlines() if x.startswith("  camera ")]
+    assert len(lines) == len(p.cameras), out
+    for x in lines:
+        label = x.split("): " if "(optional): " in x else ": ", 1)[1].split(" - ", 1)[0]
+        assert label in LABELS, x
+        assert label == "STALE", x
+    assert code == (0 if all(c.optional for c in p.cameras) else 1), out
+
+
+def test_undecodable_frames_are_stale_with_the_reason():
+    """A frame that cannot be decoded (truncated) is no current frame: stale, with the decoder's reason."""
+    from robot_console import camera as cam
+    from robot_console.fleet import camera_report
+    s = cam.CameraStream(cam.StreamSpec("/c", "sensor_msgs/Image", 1.0, ("rgb8",)))
+    s.sid = "sub"
+    s.offer({"width": 8, "height": 6, "step": 24, "encoding": "rgb8", "data": "AAAA"})
+    s.poll()
+    assert camera_report(s, 2.5, s._clock()) == (
+        "stale", "no frame could be shown within 2.5 s: frames arrive but cannot be decoded: "
+                 "truncated image (3 of 144 bytes)")
+    s = cam.CameraStream(cam.StreamSpec("/c", "sensor_msgs/Image", 1.0, ("rgb8",), silent_note="it may not run."))
+    assert camera_report(s, 2.5, s._clock()) == ("silent", "no frames: it may not run.")
+    s.missing = True
+    assert camera_report(s, 2.5, s._clock())[0] == "missing"
 
 
 def test_missing_camera_reported(fake):

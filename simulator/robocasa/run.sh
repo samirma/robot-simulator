@@ -3,12 +3,12 @@
 # robot, controller or observation stack enters the model).
 #
 #   ./run.sh setup                   venv, upstream checkouts (pinned robosuite and robocasa
-#                                    v1.0), default kitchen assets, robot meshes (fetched
-#                                    and verified into robots_specs/), worktop objects
-#                                    (into simulator/shared/objects/ycb/)
+#                                    v1.0), default kitchen assets (the worktop objects'
+#                                    models among them), robot meshes (fetched and verified
+#                                    into robots_specs/)
 #   ./run.sh assets [<source>]       pre-fetch asset sources for offline use: every one, or
 #                                    one of: tex, tex_generative, fixtures, objs_objaverse,
-#                                    objs_aigen, objs_lightwheel
+#                                    objs_aigen, objs_lightwheel, objs_worktop
 #   ./run.sh start [--scene <s>] [--sim-port <p>] [--mujoco]
 #                                    start this engine's simulation with the scene alone,
 #                                    headless unless --mujoco opens a MuJoCo window
@@ -37,7 +37,6 @@ do_setup() {
   [ $# -eq 0 ] || die "setup takes no arguments"
   need_uv
   fetch_robot_meshes
-  fetch_worktop_objects
   checkout https://github.com/ARISE-Initiative/robosuite.git "$ROBOSUITE_REV" "$ROBOSUITE_DIR"
   checkout https://github.com/robocasa/robocasa.git "$ROBOCASA_REV" "$ROBOCASA_DIR"
   make_venv
@@ -47,6 +46,7 @@ do_setup() {
     pyyaml scipy pillow huggingface_hub
   echo ">> installing the default kitchen assets into $ROBOCASA_ASSETS_DIR"
   "$PY" "$ENGINE_ROOT/tools/fetch_assets.py" default
+  check_worktop_objects
   echo ">> setup complete"
 }
 

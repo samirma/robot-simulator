@@ -2,26 +2,35 @@
 
 Real, unchanged, from the pinned Hiwonder/ainex revision (built into the image at the
 boot's own path /home/ubuntu/ros_ws): /ros_robot_controller (against the simulated board,
-`sim_libs/ainex_board.py`, injected by `run_with_fakes.py`) and /ainex_controller -- the
+`sim_libs/ainex_board.py`, injected by `run_with_fakes.py`); /ainex_controller, the
 vendor's gait engine and controller (walking_module.so, kinematics.so), walking with the
-boot's own walking parameters, playing action groups, moving the head. Stock:
-imu_calib (the vendor's copy), imu_complementary_filter, the camera's nodelet manager
-with image_proc/rectify, web_video_server. Simulated: /camera (the USB head camera),
-/joystick (an idle gamepad receiver), and the nodes that need the robot's own peripherals
-or app stack, with their recorded endpoints and behaviour: /sensor (the user button),
-/color_detection and /face_detect, /app and /joystick_control (its endpoints; the gamepad
-is idle).
+boot's own walking parameters, playing action groups, moving the head; /app (app_node.py
+with its state machine: /app/enter's modes, /app/set_running, the colour picker, the
+heartbeat, its GaitManager and MotionManager); the detectors start.launch runs,
+/color_detection (color_detection_node.py) and /face_detect (face_detect_node.py, with
+mediapipe 0.10.9 pinned by hash, docker/ainex/mediapipe.txt, on its path only); and
+joystick_control.launch's /joystick_control (joystick_control.py, mapping /joy to walking
+through its GaitManager, against the board's outputs alone, `sim_libs/ainex_board_outputs.py`,
+for the buzzer it sounds). Stock: imu_calib (the vendor's copy), imu_complementary_filter,
+the camera's nodelet manager with image_proc/rectify, web_video_server. Simulated: /camera
+(the USB head camera), /joystick (an idle gamepad receiver), and /sensor (the user button),
+a node that needs the robot's own peripherals, with its recorded endpoints and behaviour.
+
+/app reads the environment variable `speaker_language`, which the robot's image sets and no
+pinned source gives; it only picks the voice prompts the app plays (ainex_sdk voice_play.py:
+the Chinese ones for `Chinese`, the english ones for any other value), and the container
+has no audio, so the wire sets it to `English`.
 
 Wire adaptations (the simulator's, not robot data; the record holds what the vendor nodes
 do):
 
-* /color_detection and /face_detect publish the undrawn camera frame on
-  `<node>/image_result` (rgb8, header.frame_id the node's name, stamped when published as
-  the vendor's cv2_image2ros does) between `<node>/enter` and `<node>/exit`, and never
-  publish /object/pixel_coords: detection needs the LAB thresholds and models no pinned
-  source holds, so nothing is ever detected.
-* /app stays in its boot state `idle`: /app/set_running true is refused; false stops the
-  gait (/walking/command `stop`, as GaitManager.stop does) and answers success false.
+* /color_detection reads its LAB thresholds by colour name from the robot image's
+  /home/ubuntu/software/lab_tool/lab_config.yaml at start and on update_lab, a file in no
+  pinned source. The wire writes one holding no colour name (`lab: {Mono: {}}`, the
+  structure the node reads), so a colour asked for by name (use_name true, as /app's
+  color_detect mode asks for red, green and blue) is never found, while a colour given by
+  explicit LAB thresholds (use_name false, as /app's colour picker sends) is detected as on
+  the robot.
 * Action groups: no .d6a file is in any pinned source, so the vendor's own groups cannot be
   played. The simulator writes the record's estimated groups (`ainex_actions.py`,
   robots_specs/ainex/action_groups.yml) where the vendor player reads them: `wave`,
@@ -34,7 +43,7 @@ do):
 
 from __future__ import annotations
 
-import threading
+import shlex
 from pathlib import Path
 
 import common
@@ -45,6 +54,13 @@ HERE = Path(__file__).resolve().parent
 WS = Path("/home/ubuntu/ros_ws")
 KIN = WS / "src/ainex_driver/ainex_kinematics"
 ACTIONS = Path("/home/ubuntu/software/ainex_controller/ActionGroups")
+#: color_detection_node.py's LAB_CONFIG_PATH, and what the wire writes there (the module
+#: docstring): the structure the node reads (lab_config['lab']['Mono']), no colour name in it
+LAB_CONFIG = Path("/home/ubuntu/software/lab_tool/lab_config.yaml")
+LAB_CONFIG_TEXT = "lab:\n  Mono: {}\n"
+#: where the image installs /face_detect's pinned mediapipe (docker/ainex/mediapipe.txt)
+MEDIAPIPE = "/opt/mediapipe"
+EXAMPLES = "$(rospack find ainex_example)/scripts"
 
 
 def plan(robot, iface, describe):
@@ -81,9 +97,26 @@ def plan(robot, iface, describe):
                                     "image_rect:=/camera/image_rect_color"])
     p.add("/web_video_server", ["rosrun", "web_video_server", "web_video_server",
                                 "__name:=web_video_server"])
-    for node in ("/camera", "/joystick", "/sensor", "/joystick_control", "/color_detection",
-                 "/face_detect", "/app"):
+    for node in ("/camera", "/joystick", "/sensor"):
         _plan.ros1_emulated(p, node)
+    # joystick_control.launch's gamepad mapper, unchanged: the Board it opens for its buzzer is
+    # the board's outputs alone (the board node holds the servos), its GaitManager the gait
+    # engine's own topics and services
+    p.add("/joystick_control", ["bash", "-c",
+          f"exec python3 {fakes} ros_robot_controller.ros_robot_controller_sdk="
+          "ainex_board_outputs -- $(rospack find ainex_peripherals)/scripts/joystick_control.py "
+          "__name:=joystick_control"])
+    # start.launch's detectors, unchanged: the colour detector over a lab_config holding no
+    # colour name, the face detector with the pinned mediapipe on its path
+    p.prepare.append(f"mkdir -p {LAB_CONFIG.parent} && printf '%s' {shlex.quote(LAB_CONFIG_TEXT)}"
+                     f" > {LAB_CONFIG}")
+    p.add("/color_detection", ["bash", "-c", f"exec python3 {EXAMPLES}/color_detection/"
+                               "color_detection_node.py __name:=color_detection"])
+    p.add("/face_detect", ["bash", "-c", f"export PYTHONPATH={MEDIAPIPE}:$PYTHONPATH; exec python3 "
+                           f"{EXAMPLES}/face_detect/face_detect_node.py __name:=face_detect"])
+    # start.launch's app node, after the nodes whose services it waits for
+    p.add("/app", ["bash", "-c", "export speaker_language=English; "
+                   "exec python3 $(rospack find ainex_app)/scripts/app_node.py __name:=app"])
     return p
 
 
@@ -157,64 +190,4 @@ class Sensor:
         return None
 
 
-class Detector:
-    """/color_detection and /face_detect (color_detection_node.py, face_detect_node.py):
-    after <node>/enter the node subscribes to the head camera (the /camera parameter's
-    camera_name/image_topic) and publishes each frame on <node>/image_result, labelled with
-    the node's name and stamped with its publish time (common.cv2_image2ros, as recorded),
-    until <node>/exit. With detection started the vendor node draws what it finds; the LAB
-    thresholds and models it needs are in no pinned source, so the frame goes out undrawn and
-    nothing is reported as detected (no /object/pixel_coords)."""
-
-    def __init__(self, node):
-        self.node = node
-        self.topic = node.name + "/image_result"
-        self.publishes = (self.topic,)
-        self.sub = None
-        self.lock = threading.Lock()
-
-    def on_service(self, name, req):
-        import rospy
-        from sensor_msgs.msg import Image
-        from std_srvs.srv import EmptyResponse
-
-        with self.lock:
-            if name == self.node.name + "/enter" and self.sub is None:
-                cam = rospy.get_param("/camera")
-                self.sub = rospy.Subscriber(f"/{cam['camera_name']}/{cam['image_topic']}",
-                                            Image, self._frame, queue_size=1)
-            elif name == self.node.name + "/exit" and self.sub is not None:
-                self.sub.unregister()
-                self.sub = None
-        return EmptyResponse()
-
-    def _frame(self, msg):
-        out = self.node.new(self.topic)       # stamped now: the recorded publish time
-        out.header.frame_id = self.node.name.lstrip("/")
-        out.height, out.width, out.encoding = msg.height, msg.width, "rgb8"
-        out.is_bigendian, out.step, out.data = 0, msg.width * 3, msg.data
-        self.node.publish(self.topic, out)
-
-
-class App:
-    """/app (app_node.py) in its boot state `idle`: /app/set_running false stops the gait
-    as GaitManager.stop does (/walking/command `stop`) and answers success = the request's
-    data, as the node does; set_running true is refused in `idle` (success false)."""
-
-    def __init__(self, node):
-        self.node = node
-
-    def on_service(self, name, req):
-        if name != "/app/set_running":
-            return None
-        import rospy
-        from ainex_interfaces.srv import SetWalkingCommand
-        from std_srvs.srv import SetBoolResponse
-
-        if not req.data:
-            rospy.ServiceProxy("/walking/command", SetWalkingCommand)("stop")
-        return SetBoolResponse(success=False)
-
-
-BEHAVIOURS = {"/camera": HeadCamera, "/joystick": Gamepad, "/sensor": Sensor,
-              "/color_detection": Detector, "/face_detect": Detector, "/app": App}
+BEHAVIOURS = {"/camera": HeadCamera, "/joystick": Gamepad, "/sensor": Sensor}

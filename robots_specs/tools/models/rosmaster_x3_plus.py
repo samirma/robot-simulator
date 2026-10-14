@@ -104,6 +104,8 @@ root.append(ET.Comment(
     "adaptations/estimates listed there. "))
 ET.SubElement(root, "compiler", angle="radian", meshdir=".", autolimits="true",
               inertiafromgeom="false", balanceinertia="true")
+# Friction, damping, armature and solref figures below that no source gives are estimates,
+# each listed with its reason in import.md ("Estimates" > "Model figures no source gives").
 default = ET.SubElement(root, "default")
 dcls = ET.SubElement(default, "default", {"class": "x3plus"})
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "visual"}), "geom",
@@ -188,6 +190,9 @@ def fill_link(body, lname):
             else:
                 ja["class"] = "servo"
                 SERVO_JOINTS.append((j.get("name"), lim))
+            if lim is not None and lim.get("effort"):
+                # the URDF effort limit, also the servo actuator's forcerange (import.md A8)
+                ja["actuatorfrcrange"] = f"-{lim.get('effort')} {lim.get('effort')}"
             ET.SubElement(cb, "joint", ja)
         elif jt != "fixed":
             sys.exit(f"unhandled joint type {jt}")
@@ -229,8 +234,13 @@ ET.SubElement(laser_body, "site", name="laser", quat=fmt(rpy_quat(0, 0, 6.28)), 
 cam_body = find_body(base, "camera_link")
 # camera_link -> camera_color_frame: device extrinsic, estimated identity; optical frame rpy(-pi/2,0,-pi/2).
 # A MuJoCo camera looks along its -Z with +Y up: image right = -y_link, image up = +z_link.
+# fovy is that of the recorded (estimated) intrinsics, fy 655.8 px at 640x480 (ros.yml
+# sensors.cameras astra_color: Orbbec's 40.2 deg vertical FoV, fy rounded to 0.1 px), so the
+# rendered image and the published CameraInfo agree.
+ASTRA_FY = 655.8
+ASTRA_FOVY = 2 * math.degrees(math.atan(480 / 2 / ASTRA_FY))
 ET.SubElement(cam_body, "camera", name="camera_color_optical_frame", pos="0 0 0",
-              xyaxes="0 -1 0 0 0 1", fovy="40.2", resolution="640 480")
+              xyaxes="0 -1 0 0 0 1", fovy=f"{ASTRA_FOVY:.10g}", resolution="640 480")
 # the arm's USB camera (usb_cam, frame `usb_cam`) on mono_link (import.md A6): the lens looks
 # along +z of mono_link from its front face (z 0.019 m in mono_link.STL), image up -x of
 # mono_link; MuJoCo's x (image right) = -y and y (image up) = -x of mono_link. fovy is the
@@ -238,19 +248,18 @@ ET.SubElement(cam_body, "camera", name="camera_color_optical_frame", pos="0 0 0"
 USB_CAM_HFOV = 60.0
 USB_CAM_FOVY = 2 * math.degrees(math.atan(math.tan(math.radians(USB_CAM_HFOV / 2)) * 480 / 640))
 ET.SubElement(find_body(base, "mono_link"), "camera", name="usb_cam", pos="0 0 0.019",
-              xyaxes="0 -1 0 -1 0 0", fovy=f"{USB_CAM_FOVY:.4f}", resolution="640 480")
+              xyaxes="0 -1 0 -1 0 0", fovy=f"{USB_CAM_FOVY:.10g}", resolution="640 480")
 
 # mecanum wheels with passive rollers
 c45 = math.cos(math.pi / 4)
 for wname, (x, y, z, s) in WHEELS.items():
     wb = ET.SubElement(base, "body", name=f"{wname}_wheel", pos=fmt((x, y, z)))
     ET.SubElement(wb, "joint", {"class": "wheel", "name": f"{wname}_joint"})
+    # hub: a thin ring of radius 0.02 m (estimate) across the wheel width (import.md)
     ET.SubElement(wb, "inertial", pos="0 0 0", mass=str(HUB_MASS),
                   diaginertia=fmt((HUB_MASS * 0.02 ** 2 / 2 + HUB_MASS * WHEEL_W ** 2 / 12,
                                    HUB_MASS * 0.02 ** 2,
                                    HUB_MASS * 0.02 ** 2 / 2 + HUB_MASS * WHEEL_W ** 2 / 12)))
-    ET.SubElement(wb, "geom", {"class": "visual", "type": "cylinder", "size": fmt((0.02, WHEEL_W / 2)),
-                               "zaxis": "0 1 0", "rgba": "0.15 0.15 0.15 1"})
     d = WHEEL_R - ROLLER_R
     for k in range(N_ROLLERS):
         th = 2 * math.pi * k / N_ROLLERS
@@ -267,7 +276,7 @@ for wname, (x, y, z, s) in WHEELS.items():
         ET.SubElement(rb, "geom", {"class": "roller", "size": fmt((ROLLER_R,)),
                                    "fromto": fmt([-a[0], -a[1], -a[2], a[0], a[1], a[2]])})
 
-# mimic joints -> equality constraints
+# mimic joints -> equality constraints (solref 0.005 1: a numerical estimate, import.md)
 eq = ET.SubElement(root, "equality")
 for jn, driver, mult in MIMIC:
     ET.SubElement(eq, "joint", joint1=jn, joint2=driver, polycoef=fmt((0, mult, 0, 0, 0)),

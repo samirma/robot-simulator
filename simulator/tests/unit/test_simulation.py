@@ -32,7 +32,7 @@ def make_sim(scene="test:1"):
 
 def test_start_stages_the_six_worktop_objects_with_no_robot(monkeypatch):
     if worktop_objects.missing_assets():
-        pytest.skip("YCB meshes missing (run.sh setup)")
+        pytest.skip("the worktop objects' models are missing (run.sh setup)")
     sim = make_sim()
     monkeypatch.setattr(simulation.robot_model, "load",
                         lambda robot: pytest.fail("staging loads no robot model"))
@@ -92,7 +92,7 @@ def started(scene):
     per scene; the iTHOR house needs MolmoSpaces' assets)."""
     if scene not in _SIMS:
         if worktop_objects.missing_assets():
-            pytest.skip("YCB meshes missing (run.sh setup)")
+            pytest.skip("the worktop objects' models are missing (run.sh setup)")
         try:
             sim = make_sim(scene)
         except Exception as exc:     # the house is not installed
@@ -205,3 +205,62 @@ def test_the_rebot_fits_at_the_staging_spot(scene):
                          False, ARM + "/")
     assert pl.at_scene_objects and pl.staging is None
     assert np.allclose(pl.xyz[:2], st.frame_pos[:2]) and abs(pl.yaw - st.yaw) < 1e-12
+
+
+# ---------------------------------------------------------------- sites are not drawn
+
+def _red_pixels(rgb) -> int:
+    rgb = rgb.astype(int)
+    return int(((rgb[..., 0] > 180) & (rgb[..., 1] < 60) & (rgb[..., 2] < 60)).sum())
+
+
+def test_camera_renders_draw_no_site():
+    """Sites are markers, not surfaces (a THOR object's red ReceptacleCollider box, a sensor
+    frame): no offscreen render -- a robot camera's frame or a control-port picture -- draws
+    a site of any group, as MolmoSpaces' own renderers draw none. A red box site of each of
+    the six site groups stands in front of the viewpoint; nothing red reaches the image, while
+    the same render with the site groups switched on shows it."""
+    import sensors
+
+    spec = mujoco.MjSpec.from_string(scenes.TEST_SCENE_XML)
+    for g in range(6):
+        spec.worldbody.add_site(name=f"marker_{g}", group=g, type=mujoco.mjtGeom.mjGEOM_BOX,
+                                pos=[0.0, 0.2 * g - 0.5, 1.6], size=[0.08, 0.08, 0.08],
+                                rgba=[1, 0, 0, 1])
+    w = World(scenes.Scene("molmospaces", "test", "1", spec), log=lambda m: None)
+    pool = sensors.RenderPool(w, threads=1, max_size=(320, 240))
+    try:
+        for t in pool.threads:
+            assert list(t.opt.sitegroup) == [0] * 6
+        view = {"pos": [2.0, 0.0, 1.6], "target": [0.0, 0.0, 1.6]}
+        out = pool.render_sync(sensors.RenderJob(camera=view, width=320, height=240))
+        assert _red_pixels(out["rgb"]) == 0
+        pool.threads[0].opt.sitegroup[:] = 1          # the same render, sites drawn
+        out = pool.render_sync(sensors.RenderJob(camera=view, width=320, height=240))
+        assert _red_pixels(out["rgb"]) > 500
+    finally:
+        pool.close()
+
+
+def test_the_window_draws_no_site(monkeypatch):
+    """The MuJoCo window (--mujoco) hides every site group as the offscreen renders do."""
+    import contextlib
+    import types
+
+    sim = make_sim("test:1")
+    handles = []
+
+    def launch_passive(model, data):
+        h = types.SimpleNamespace(opt=mujoco.MjvOption(), cam=mujoco.MjvCamera(),
+                                  lock=contextlib.nullcontext, is_running=lambda: False,
+                                  close=lambda: None, sync=lambda: None)
+        assert list(h.opt.sitegroup) != [0] * 6       # MuJoCo draws sites 0-2 by default
+        handles.append(h)
+        return h
+
+    monkeypatch.setattr(mujoco, "viewer", types.SimpleNamespace(launch_passive=launch_passive),
+                        raising=False)
+    sim.shutdown_event.set()                           # the window closes at once
+    simulation.run_viewer(sim)
+    (h,) = handles
+    assert list(h.opt.sitegroup) == [0] * 6

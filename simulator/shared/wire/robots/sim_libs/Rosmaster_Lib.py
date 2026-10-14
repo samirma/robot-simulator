@@ -5,26 +5,34 @@ Where the real library talks to the STM32 board over serial, this one talks to t
 simulation. It reproduces the board firmware behaviour recorded in the robot
 specification's interface file (robots_specs/rosmaster_x3_plus/ros.yml):
 
-* `set_car_motion(vx, vy, wz)`: the firmware's FUNC_MOTION path: vx and vy clamped to
-  +-0.7 m/s, its mecanum mixing (motor order L1, L2, R1, R2), each wheel clamped to
-  +-0.7 m/s at the rim, all-zero brakes; the four wheels' velocity servos in the
-  simulation are the motors. No watchdog, and no IMU yaw-hold (the firmware applies it
-  only to FUNC_CAR_RUN commands with the adjust bit, which the driver never sends).
+* `set_car_motion(vx, vy, wz)`: the library sends each value as the int16 of value*1000
+  (mm/s, mrad/s; a value outside int16 cannot be packed, and nothing is sent), then the
+  firmware's FUNC_MOTION path: vx and vy clamped to +-0.7 m/s, its mecanum mixing (motor
+  order L1, L2, R1, R2), each wheel clamped to +-0.7 m/s at the rim, an all-zero command
+  (after that quantisation) brakes; the four wheels' velocity servos in the simulation are
+  the motors. No watchdog, and no IMU yaw-hold (the firmware applies it only to FUNC_CAR_RUN
+  commands with the adjust bit, which the driver never sends).
 * `get_motion_data()`: the chassis velocity from the wheel encoders (the simulated wheels'
   speeds through the inverse mixing).
 * `set_uart_servo_angle_array(angles, run_time)` / `set_uart_servo_angle(id, angle, t)`:
   bus servos 1-6 move to their angles over run_time ms (servo deg 90 = joint zero;
-  servo 6, the gripper, 30 deg open .. 180 deg closed); an out-of-range array is ignored
-  with the library's message. `get_uart_servo_angle_array()` reads the simulated joints
+  servo 6, the gripper, 30 deg open .. 180 deg closed), run_time as the library sends it
+  (V3.3.9, L808-L818 and L679-L689): the array form clamps it to 0..2000 ms, the single
+  servo form clamps it to at most 2000 ms and refuses a negative one, and either packs the
+  int16 of its whole ms. An out-of-range array (or one with fewer than six angles) is
+  ignored with the library's message, as is a single servo's out-of-range angle or negative
+  run_time; an id outside 1-6 sends nothing. `get_uart_servo_angle_array()` reads the simulated joints
   back in servo degrees.
 * accelerometer (m/s^2) and gyroscope (rad/s) from the IMU site; magnetometer from a fixed
-  local geomagnetic field (estimate: 0.22 horizontal north, 0.42 down, in gauss);
-  battery 12.3 V and firmware version 3.5 (estimates: not simulated quantities).
+  local geomagnetic field (estimate: 22 uT horizontal north, 42 uT down) in microtesla, each
+  component in the board's encoding (`board_mag`); battery 12.3 V and firmware version 3.5
+  (estimates: not simulated quantities).
 """
 
 from __future__ import annotations
 
 import math
+import struct
 import sys
 import threading
 import time
@@ -42,6 +50,17 @@ WHEELS = ["front_left_joint", "back_left_joint", "front_right_joint", "back_righ
 SERVOS = ["arm_joint1", "arm_joint2", "arm_joint3", "arm_joint4", "arm_joint5", "grip_joint"]
 SERVO_RANGE = [(0, 180), (0, 180), (0, 180), (0, 180), (0, 270), (0, 180)]
 RATE = 100.0
+#: the local field the magnetometer reads, in microtesla (common.MAG_FIELD_WORLD is in gauss)
+MAG_FIELD_UT = tuple(100.0 * g for g in common.MAG_FIELD_WORLD)
+
+
+def board_mag(ut: float) -> float:
+    """One magnetometer component as the driver gets it (ros.yml /mag/mag_raw): the firmware
+    sends the low 16 bits of int(uT * 1000), truncated toward zero, and the library unpacks
+    them as a signed int16 times 1/1000, so a component outside -32.768..32.767 uT wraps by
+    65.536 uT."""
+    raw = struct.pack("<H", int(ut * 1000) & 0xFFFF)
+    return struct.unpack("<h", raw)[0] * (1 / 1000)
 
 
 def servo_to_rad(i: int, deg: float) -> float:
@@ -110,7 +129,15 @@ class Rosmaster:
         pass
 
     def set_car_motion(self, v_x, v_y, v_z):
-        vx, vy, wz = float(v_x), float(v_y), float(v_z)
+        # the library packs int16(value * 1000) (Rosmaster_Lib.py L558-L577): truncated to
+        # whole mm/s and mrad/s, so a command under 1 mm/s is zero, and all-zero brakes
+        q = [int(float(v) * 1000) for v in (v_x, v_y, v_z)]
+        try:
+            struct.pack("<hhh", *q)
+        except struct.error as exc:
+            print(f"set_car_motion: {exc}")
+            return
+        vx, vy, wz = (v / 1000.0 for v in q)
         # the firmware clamps vx and vy to +-700 mm/s before mixing (app_motion.c L384-L392)
         vx, vy = (max(-self.vmax, min(self.vmax, v)) for v in (vx, vy))
         fl, fr, rl, rr = (max(-self.vmax, min(self.vmax, v))
@@ -125,26 +152,44 @@ class Rosmaster:
         return round(vx, 3), round(vy, 3), round(wz, 3)
 
     def _servo_move(self, i, deg, run_time):
+        """Servo `i` (0-5) to `deg` over `run_time` ms, as the library has already clamped
+        it: the int16 of the whole ms it packs."""
         target = servo_to_rad(i, deg)
-        dur = max(0.0, float(run_time)) / 1000.0
+        dur = int(run_time) / 1000.0
         with self.lock:
             while len(self.moves) < 6:
                 self.moves.append(None)
             self.moves[i] = (self.servo_cmd[i], target, time.monotonic(), dur)
 
     def set_uart_servo_angle_array(self, angle_s=[90, 90, 90, 90, 90, 180], run_time=500):
-        if len(angle_s) != 6 or any(not lo <= a <= hi for a, (lo, hi) in zip(angle_s, SERVO_RANGE)):
+        # the library (L808-L818): all six angles in range, else 'angle_s input error!'
+        # (fewer than six: its IndexError, caught); run_time clamped to 0..2000 ms
+        try:
+            ok = all(lo <= angle_s[i] <= hi for i, (lo, hi) in enumerate(SERVO_RANGE))
+        except IndexError:
+            print("---set_uart_servo_angle_array error!---")
+            return
+        if not ok:
             print("angle_s input error!")
             return
-        for i, a in enumerate(angle_s):
-            self._servo_move(i, a, run_time)
+        run_time = min(max(run_time, 0), 2000)
+        for i in range(6):
+            self._servo_move(i, angle_s[i], run_time)
 
     def set_uart_servo_angle(self, s_id, s_angle, run_time=500):
+        # the library (L711-L750, then set_uart_servo L679-L689): an id outside 1-6 sends
+        # nothing; an angle out of its servo's range 'angle_<id> set error!'; a negative
+        # run_time 'set uart servo input error'; run_time over 2000 ms clamped to 2000
         i = int(s_id) - 1
-        if not 0 <= i < 6 or not SERVO_RANGE[i][0] <= s_angle <= SERVO_RANGE[i][1]:
-            print("angle input error!")
+        if not 0 <= i < 6:
             return
-        self._servo_move(i, s_angle, run_time)
+        if not SERVO_RANGE[i][0] <= s_angle <= SERVO_RANGE[i][1]:
+            print(f"angle_{i + 1} set error!")
+            return
+        if run_time < 0:
+            print("set uart servo input error")
+            return
+        self._servo_move(i, s_angle, min(run_time, 2000))
 
     def get_uart_servo_angle_array(self):
         with self.lock:
@@ -164,7 +209,7 @@ class Rosmaster:
     def get_magnetometer_data(self):
         with self.lock:
             q = self.imu.get("quat", [1.0, 0.0, 0.0, 0.0])
-        return tuple(round(v, 4) for v in common.world_to_sensor(q, common.MAG_FIELD_WORLD))
+        return tuple(board_mag(v) for v in common.world_to_sensor(q, MAG_FIELD_UT))
 
     def get_battery_voltage(self):
         return 12.3

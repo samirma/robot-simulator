@@ -193,6 +193,30 @@ def real_time_problems(sim_port: int, t0: float, t1: float | None = None) -> lis
             for s, e, r in windows if r < res["warn_below"]]
 
 
+def worktop_object_counts(engine: str) -> dict:
+    """What the six worktop objects add to a scene (nbody, ngeom, nmesh, nq), measured by
+    staging them into an empty spec with the engine's own models: this interpreter builds
+    MolmoSpaces' THOR models with MuJoCo alone, RoboCasa's only with its packages; without
+    them, the least the objects add (a body, a geom and a free joint each)."""
+    import mujoco
+
+    import worktop_objects
+
+    previous = worktop_objects._engine
+    try:
+        worktop_objects.set_engine(engine)
+        spec = mujoco.MjSpec()
+        m0 = spec.compile()
+        worktop_objects.Staging([0.0, 0.0, 0.0], 0.0).add_objects(spec)
+        m1 = spec.compile()
+    except ImportError:
+        n = len(worktop_objects.OBJECTS)
+        return {"nbody": n, "ngeom": n, "nmesh": 0, "nq": 7 * n}
+    finally:
+        worktop_objects._engine = previous
+    return {k: getattr(m1, k) - getattr(m0, k) for k in ("nbody", "ngeom", "nmesh", "nq")}
+
+
 def engine_ready(engine: str) -> bool:
     return (SIM / engine / ".venv" / "bin" / "python").exists()
 

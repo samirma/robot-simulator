@@ -1,8 +1,9 @@
 """The six worktop objects staged on the worktop (spec §2.3 *Worktop objects*).
 
 An apple, a plate, a bowl, a mug, a tomato and an egg, each the selected engine's own
-model -- with its own visuals and its own collision geometry (a hollow bowl, mug and
-plate, built from the engine's convex pieces or primitives) -- staged at the poses the
+model -- with its own visuals, its own collision geometry (a hollow bowl, mug and plate,
+built from the engine's convex pieces or primitives) and its own contact settings; none
+of REF's contact tuning comes with them -- staged at the poses the
 reference project (github.com/samirma/robot-simulator rev 34547ae, "REF" below:
 `simulator/shared/tasks/apple_on_plate.py` lines 72-126) gave its apple-on-plate objects
 in its arm's base frame. REF's lemon pose holds the tomato and its banana pose (with the
@@ -13,12 +14,12 @@ of its collision geometry (the model's own horizontal origin), so every object s
 One fixed model per object and engine (`MODELS`):
 
 * **MolmoSpaces** -- THOR prefabs from the engine's object library
-  (`assets/objects/thor/Kitchen Objects/<Name>/Prefabs/<Name>_<n>/`), in the variant
-  MolmoSpaces' own scene builder uses (`molmo_spaces/housegen/builder.py`
-  `_get_thor_model_path`): `<prefab>_mesh.xml` (convex-decomposition colliders), except
-  types in `TYPES_TO_USE_ONLY_PRIM` (the plate), which take `<prefab>_prim.xml`
-  (primitive colliders). THOR is Y-up; the model turns Y onto Z as MolmoSpaces' scenes
-  do. The bowl, mug and plate are the prefabs FloorPlan1 (`ithor:1`) itself uses; the
+  (`assets/objects/thor/Kitchen Objects/<Name>/Prefabs/<Name>_<n>/`), each in its
+  `<prefab>_mesh.xml` variant (convex-decomposition colliders), the plate included:
+  MolmoSpaces' own scene builder (`molmo_spaces/housegen/builder.py`
+  `_get_thor_model_path`) gives the plate, a type in its `TYPES_TO_USE_ONLY_PRIM`,
+  `<prefab>_prim.xml` (primitive colliders) instead. THOR is Y-up; the model turns Y onto Z
+  as MolmoSpaces' scenes do. The bowl, mug and plate are the prefabs FloorPlan1 (`ithor:1`) itself uses; the
   apple, tomato and egg are the smallest of their category, the only ones of a real size
   (THOR's apples are 8-13 cm, the ROSMASTER X3 Plus gripper opens to 85 mm). THOR gives
   no masses that fit these objects (MolmoSpaces' scenes derive densities per scene), so
@@ -94,7 +95,7 @@ _WORKTOP_OBJAVERSE = "objects/worktop/objaverse"
 MODELS = {
     "molmospaces": {
         "apple": {"path": f"{_THOR}/Apple/Prefabs/Apple_29/Apple_29_mesh.xml", "mass": 0.10},
-        "plate": {"path": f"{_THOR}/Plate/Prefabs/Plate_1/Plate_1_prim.xml", "mass": 0.40},
+        "plate": {"path": f"{_THOR}/Plate/Prefabs/Plate_1/Plate_1_mesh.xml", "mass": 0.40},
         "bowl": {"path": f"{_THOR}/Bowl/Prefabs/Bowl_1/Bowl_1_mesh.xml", "mass": 0.35},
         "mug": {"path": f"{_THOR}/Mug/Prefabs/Mug_1/Mug_1_mesh.xml", "mass": 0.30},
         "tomato": {"path": f"{_THOR}/Tomato/Prefabs/Tomato_3/Tomato_3_mesh.xml", "mass": 0.25},
@@ -111,12 +112,6 @@ MODELS = {
         "egg": {"path": f"{_WORKTOP_OBJAVERSE}/egg/egg_6/model.xml", "category": "egg"},
     },
 }
-
-#: The apple is the object an arm grasps and sets on the plate: its colliders carry REF's
-#: contact tuning for a gripper's hold (REF `_stage_task_objects`: condim 6, high sliding
-#: friction, a soft contact).
-APPLE_CONTACT = {"condim": 6, "friction": [2.0, 0.05, 0.001], "solref": [0.03, 1.0],
-                 "solimp": [0.95, 0.99, 0.001, 0.5, 2.0]}
 
 #: REF 298-302: the working area cleared of the scene's loose objects, and where they go.
 CLEAR_RADIUS = 0.55
@@ -282,7 +277,24 @@ def _robocasa_source(model: dict, name: str):
     root = spec.body(obj.root_body)
     for j in list(root.joints):
         mjutil.spec_delete(spec, j)
+    _keep_own_assets(spec, root)
     return spec, root.name, [1.0, 0.0, 0.0, 0.0]
+
+
+def _keep_own_assets(spec, root) -> None:
+    """Delete the assets the object's body does not use -- the robosuite task's arena
+    floor, walls and skybox, which attaching the body would otherwise carry into the
+    scene (an unnamed skybox texture that `Staging.remove_objects` could not find by
+    name)."""
+    meshes, materials = set(), set()
+    for g in _all_geoms(root):
+        meshes.add(g.meshname)
+        materials.add(g.material)
+    textures = {t for mat in spec.materials if mat.name in materials for t in mat.textures}
+    for kind, used in (("meshes", meshes), ("materials", materials), ("textures", textures)):
+        for el in list(getattr(spec, kind)):
+            if not el.name or el.name not in used:
+                mjutil.spec_delete(spec, el)
 
 
 def model_path_from(model: dict, name: str) -> Path:
@@ -305,11 +317,6 @@ def _source(name: str):
                                 f"simulator/{eng}/run.sh setup")
         spec, root, quat = (_thor_source(model) if eng == "molmospaces"
                             else _robocasa_source(model, name))
-        if name == "apple":
-            for g in _all_geoms(spec.body(root)):
-                if _collidable(g):
-                    for k, v in APPLE_CONTACT.items():
-                        setattr(g, k, v)
         _sources[key] = (spec, root, quat, _bottom(spec, root, quat))
     return _sources[key]
 

@@ -15,6 +15,7 @@ from conftest import (REPO, SIM, Spawn, docker_containers, docker_ok, port_free,
                       wait_port_free)
 
 import protocol
+import worktop_objects
 from rosbridge_client import Rosbridge
 
 SIM_PORT = 9381
@@ -123,7 +124,7 @@ def test_worktop_objects_come_and_go_with_the_arm(sim, logdir):
     sp = Spawn(ARM, SIM_PORT, 9396, log=logdir / "lc-objects.log")
     sp.wait_ready()
     me = robots()[ARM]
-    assert set(me["staged"]) == {"apple", "plate", "bowl", "mug", "banana", "lemon"}
+    assert set(me["staged"]) == set(worktop_objects.OBJECTS)
     assert sorted(n.split("_")[0] for n in me["cleared"]) == ["apple", "book", "bread"]
     assert "worktop objects staged" in sp.text()
     sunk = c.call("bodies", names=me["cleared"])["bodies"]

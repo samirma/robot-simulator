@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # MolmoSpaces engine: MuJoCo with iTHOR and ProcTHOR houses (the default engine).
 #
-#   ./run.sh setup                   venv, upstream checkout (pinned), default assets,
-#                                    robot meshes (fetched and verified into robots_specs/),
-#                                    worktop objects (into simulator/shared/objects/ycb/)
+#   ./run.sh setup                   venv, upstream checkout (pinned), default assets (the
+#                                    THOR object library, the worktop objects' models among
+#                                    them), robot meshes (fetched and verified into
+#                                    robots_specs/)
 #   ./run.sh assets [<source>]       pre-fetch asset sources for offline use: every one, or
 #                                    one of: ithor, procthor, objects, grasps, default
 #   ./run.sh start [--scene <s>] [--sim-port <p>] [--mujoco]
@@ -37,7 +38,6 @@ do_setup() {
   [ $# -eq 0 ] || die "setup takes no arguments"
   need_uv
   fetch_robot_meshes
-  fetch_worktop_objects
   checkout "$MOLMOSPACES_URL" "$MOLMOSPACES_REV" "$MOLMOSPACES_DIR"
   make_venv
   do_repair
@@ -48,6 +48,7 @@ do_setup() {
   do_repair
   echo ">> installing the default scene ithor:1"
   "$PY" "$ENGINE_ROOT/tools/resolve_scene.py" ithor 1 >/dev/null
+  check_worktop_objects
   echo ">> setup complete"
 }
 

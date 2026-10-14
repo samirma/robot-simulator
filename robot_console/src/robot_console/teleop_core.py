@@ -26,10 +26,14 @@ MOTION_KEYS = ("w", "s", "a", "d", "q", "e")
 AXIS_KEYS = (("w", "s", "x"), ("a", "d", "y"), ("q", "e", "yaw"))
 HEAD_KEYS = ("left", "right", "up", "down")
 HEAD_AXIS = {"left": "pan", "right": "pan", "up": "tilt", "down": "tilt"}
-#: (positive key, negative key) per head axis. The vendor model's head_pan joint axis is -Z
-#: (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787; console spec
-#: §2.1): a positive pan turns the head to the robot's right, so Left is negative.
-HEAD_DIRS = {"pan": ("right", "left"), "tilt": ("up", "down")}
+#: (positive key, negative key) per head axis. A positive pan turns the head to the robot's left:
+#: the vendor app's find-ball sweep names its pan pulse 650 (a positive pan) 'left' and 350 'right'
+#: (ainex:src/ainex_app/scripts/app_node.py#L143-L150) and its head tracking raises the pan for an
+#: object left of the image centre (#L709-L715), so Left is positive; on the vendor model's head_pan
+#: joint, which turns about -Z (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787),
+#: that is a negative head_pan (console spec §2.1). A positive tilt is up (the sweep's 'up' poses
+#: have the higher tilt pulse, app_node.py#L143-L150).
+HEAD_DIRS = {"pan": ("left", "right"), "tilt": ("up", "down")}
 STOP_CALL_TIMEOUT_S = 3.0
 HEAD_PERIOD_S = 0.1          # console policy: head target re-sent at most at 10 Hz while held
 ADVERTISE_SETTLE_S = 0.6     # let a fresh ROS 1 publisher connect before the start-up stop

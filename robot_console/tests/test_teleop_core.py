@@ -267,9 +267,10 @@ def test_ainex_head_keys_move_within_limits_and_never_stop_walking():
         clk.t += 0.1
         core.tick()
     pans = head_targets(rec, p, "pan")
-    # Left turns the head left: a negative pan on the vendor model's -Z head_pan axis
-    # (ainex.urdf.xacro#L786-L787; console spec §2.1)
-    assert pans and min(pans) == pytest.approx(p.head["pan"].min) and pans == sorted(pans, reverse=True)
+    # Left turns the head to the robot's left: a positive pan, the vendor app's 'left' (pan pulses
+    # above 500, app_node.py#L143-L150, #L709-L715), a negative head_pan on the vendor model's -Z
+    # axis (ainex.urdf.xacro#L786-L787; console spec §2.1)
+    assert pans and max(pans) == pytest.approx(p.head["pan"].max) and pans == sorted(pans)
     core.key_up("left")
     n = len(rec.sent)
     clk.t += 1
@@ -288,20 +289,20 @@ def test_ainex_head_starts_from_the_measured_position():
     """A head the page or an earlier session left turned still moves the key's way."""
     core, rec, clk, p = make("ainex")
     core.enable()
-    rec.answers[GET_POSITION] = servo_positions(pan=739, tilt=500)    # pan ~ +1.0 rad
+    rec.answers[GET_POSITION] = servo_positions(pan=261, tilt=500)    # pan ~ -1.0 rad: turned right
     rec.clear()
     core.key_down("right")
     clk.t += 0.15
     core.tick()
     assert [a for op, n, a in rec.sent if n == GET_POSITION] == [{"id": [23, 24]}]   # the documented read
     pans = head_targets(rec, p, "pan")
-    assert len(pans) == 1 and pans[0] > 1.0, "Right turns further right from where the head is"
+    assert len(pans) == 1 and pans[0] < -1.0, "Right turns further right from where the head is"
     core.key_up("right")
     core.key_down("left")                 # a fresh press reads the position again
     clk.t += 0.15
     core.tick()
     pans = head_targets(rec, p, "pan")
-    assert len(pans) == 2 and pans[1] < pans[0] and pans[1] < 1.0
+    assert len(pans) == 2 and pans[1] > pans[0] and pans[1] > -1.0
     core.key_down("up")
     clk.t += 0.15
     core.tick()

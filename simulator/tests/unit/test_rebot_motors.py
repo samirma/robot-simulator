@@ -135,6 +135,18 @@ def test_mit_fields_are_clamped_and_quantised_as_motorbridge_encodes_them(mb):
     assert tau == pytest.approx(-14.0, abs=1e-3)
 
 
+def test_a_nan_mit_field_encodes_as_the_bottom_of_its_range(mb):
+    """f32::clamp passes NaN and NaN as u16 is 0 (protocol.rs L154-L158, ros2.yml): a NaN
+    position is raw 0, the motor's -pmax, and nothing raises."""
+    c, motors = arm_bus(mb)
+    c.enable_all()
+    motors[0].send_mit(float("nan"), 0.0, 50.0, 3.0, 0.0)
+    pos, vel, kp, kd, tau = mb._Bus.get().motor(1).mit
+    assert pos == pytest.approx(-4 * math.pi) and vel == pytest.approx(0.0, abs=1e-2)
+    assert kp == pytest.approx(50.0, rel=1e-3) and kd == pytest.approx(3.0, rel=1e-3)
+    assert mb._u16(float("nan"), 0.0, 5000.0) == 0
+
+
 def test_a_disabled_motor_applies_no_torque(mb):
     c, motors = arm_bus(mb)
     mb.joints["joint4"][0] = 0.1

@@ -9,6 +9,7 @@ import re
 import pytest
 
 from robot_console.profiles import SUPPORTED_IDS, all_profiles_json, load, load_all
+from test_profiles import AINEX_SERVOS, TICKS_PER_RAD, angle2pulse
 
 TRACE = re.compile(r"^(?P<key>[A-Za-z0-9_.-]+):(?P<path>[^#\s]+)#L\d+")
 
@@ -92,6 +93,8 @@ def test_feedback_is_a_documented_joint_state_output(pid):
     assert e is not None and e.kind == "topic" and e.direction == "out" and not e.optional
     assert e.type == fb["type"] and e.type.replace("/msg/", "/") == "sensor_msgs/JointState"
     assert reported
+    # the page subscribes to nothing but the target's cameras and its profile's sensors (console spec §2.2)
+    assert fb["topic"] in {s.topic for s in p.sensors}
 
 
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
@@ -140,19 +143,25 @@ def test_rebot_finger_mapping_is_the_controllers_joint_states_mapping():
             assert got == pytest.approx(driver(motor)[j["name"]], abs=1e-12), (j["name"], motor)
 
 
-def test_ainex_head_pan_turns_about_minus_z_and_its_label_says_so():
-    """Console spec §2.1: a negative head_pan turns the head to the robot's left."""
+def test_ainex_head_pan_left_is_positive_and_the_model_turns_left_with_it():
+    """The vendor app's left head poses are pan pulses above 500, positive pans
+    (app_node.py#L143-L150): the label says + = left, and the model, whose head_pan turns
+    about -Z (a left turn is a negative head_pan, console spec §2.1), draws the pan negated."""
     pan = next(j for j in load("ainex").raw["model"]["joints"] if j["name"] == "head_pan")
     assert pan["axis"] == [0, 0, -1]
+    (b,) = pan["command"]
+    assert (b["control"], b["field"], float(b["scale"]), float(b.get("offset", 0))) == ("head_pan", "position", -1.0, 0.0)
+    assert "app_node.py#L143-L150" in b["source"]
     label = field("ainex", "head_pan", "position").label
-    assert "- = left" in label and "+ = left" not in label
+    assert "+ = left" in label and "- = left" not in label
 
 
 def test_ainex_model_feedback_is_the_polled_read_of_every_commanded_field():
     """The AiNex boot publishes no joint states (feedback null); the profile's polled read measures
     the field that commands each movable joint, so the model can follow the robot (console spec
-    §2.2). Bindings are the identity: the controller's rad is the URDF joint's
-    (ainex_controller.py#L196-L203 sends the same goal_position to Gazebo and, as pulses, to the servo)."""
+    §2.2). Each joint turns by its servo's angle (ainex_controller.py#L196-L203 sends the gait's
+    goal_position unchanged to Gazebo and, as pulses, to the servos), negated only where the joint
+    turns the servo's opposite way (AINEX_NEGATED)."""
     p = load("ainex")
     m = p.raw["model"]
     assert m["feedback"] is None
@@ -161,8 +170,101 @@ def test_ainex_model_feedback_is_the_polled_read_of_every_commanded_field():
     movable = [j for j in m["joints"] if j["type"] != "fixed"]
     for j in movable:
         (b,) = j["command"]
-        assert (b["control"], b["field"]) in measured and "scale" not in b and "offset" not in b, j["name"]
+        assert (b["control"], b["field"]) in measured and "offset" not in b, j["name"]
+        assert float(b.get("scale", 1)) == (-1.0 if j["name"] in AINEX_NEGATED else 1.0), j["name"]
     assert len(movable) == 24
+
+
+# The AiNex joints the model draws negated: the head pan (the vendor app's left is a positive pan, a
+# negative head_pan), both shoulder rolls (the boot hangs the arms at the sides at roll angles whose
+# sign the vendor's Gazebo spawn opposes), and the right shoulder and elbow pitch (a mirrored servo
+# pair turns by opposite angles, both URDF pitches of the pair about -Y by the same angle).
+AINEX_NEGATED = {"head_pan", "l_sho_roll", "r_sho_roll", "r_sho_pitch", "r_el_pitch"}
+AINEX_STANDING = {j: v[3] for j, v in AINEX_SERVOS.items()}     # init_pose.yaml, the boot's pose
+
+
+def ainex_world(rads):
+    """The AiNex model's joint origins (m, root frame) with each control's position at `rads` (the
+    controller's rad, 0 where absent), as the page draws them: URDF joint semantics, each joint
+    turned by its control's value times the binding's scale."""
+    def about(axis, q):
+        n = math.sqrt(sum(x * x for x in axis))
+        x, y, z = (a / n for a in axis)
+        c, s, C = math.cos(q), math.sin(q), 1 - math.cos(q)
+        return [[c + x * x * C, x * y * C - z * s, x * z * C + y * s], [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+                [z * x * C - y * s, z * y * C + x * s, c + z * z * C]]
+
+    def mul(A, B):
+        return [[sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+    m = load("ainex").raw["model"]
+    frames, out, todo = {m["root"]: ([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0.0, 0.0, 0.0])}, {}, list(m["joints"])
+    while todo:
+        j = next(j for j in todo if j["parent"] in frames)
+        todo.remove(j)
+        R, t = frames[j["parent"]]
+        assert j["rpy"] == [0, 0, 0]                          # every AiNex joint frame is axis-aligned
+        tc = [t[i] + sum(R[i][k] * j["xyz"][k] for k in range(3)) for i in range(3)]
+        if j["type"] == "revolute":
+            (b,) = j["command"]
+            R = mul(R, about(j["axis"], rads.get(b["control"], 0.0) * float(b.get("scale", 1))))
+        frames[j["child"]] = (R, tc)
+        out[j["name"]] = tc
+    return out
+
+
+def servo_rad(joint, pulse):
+    """The controller's angle of a servo pulse (pulse2angle, ainex_controller.py#L324-L326)."""
+    _, init, flipped, _ = AINEX_SERVOS[joint]
+    return (pulse - init) / (-TICKS_PER_RAD if flipped else TICKS_PER_RAD)
+
+
+def test_ainex_boot_pose_hangs_the_arms_with_the_forearms_forward():
+    """Console spec §2.2: the model shows the robot's pose. The boot stands the AiNex at init_pose.yaml,
+    the angles the bus readback returns, with its arms hanging at its sides (docs 1.2.2.2 Start the Robot)
+    and the elbows bent forward, as the vendor's Gazebo spawn holds them (spwan_model.launch#L4-L5:
+    elbow yaws of the init pose's signs). Drawn at those angles, each elbow is well below its shoulder,
+    each hand below the shoulder and in front of the elbow."""
+    w = ainex_world(AINEX_STANDING)
+    for s in "lr":
+        assert w[f"{s}_el_pitch"][2] < w[f"{s}_sho_roll"][2] - 0.05, s
+        assert w[f"{s}_gripper"][2] < w[f"{s}_sho_roll"][2], s
+        assert w[f"{s}_gripper"][0] > w[f"{s}_el_yaw"][0] + 0.05, s
+
+
+def test_ainex_mirrored_servo_angles_draw_a_mirrored_robot():
+    """Each left/right servo pair is mirrored: the init pose, a symmetric stance, puts every pair at
+    pulses summing to 1000, and the two servos of a pair share their direction, so a mirrored motion is
+    opposite controller angles. Drawn at opposite angles, the left side is the right side's mirror
+    image (y negated) at every joint, arms and legs alike."""
+    pairs = [j[2:] for j in AINEX_SERVOS if j.startswith("l_")]
+    assert len(pairs) == 11
+    for j in pairs:
+        assert AINEX_SERVOS["l_" + j][2] == AINEX_SERVOS["r_" + j][2], j
+        assert angle2pulse("l_" + j, AINEX_STANDING["l_" + j]) + angle2pulse("r_" + j, AINEX_STANDING["r_" + j]) == 1000, j
+    for k in range(4):
+        rads = {}
+        for i, j in enumerate(pairs):
+            rads["l_" + j] = math.sin(3.7 * k + 1.3 * i)       # spread over -1..1 rad
+            rads["r_" + j] = -rads["l_" + j]
+        w = ainex_world(rads)
+        for n in (n for n in w if n.startswith("l_")):
+            x, y, z = w["r_" + n[2:]]
+            # 20 um: the vendor's left and right joint origins differ by a few um (CAD export)
+            assert w[n] == pytest.approx([x, -y, z], abs=2e-5), (k, n)
+
+
+def test_ainex_beckoning_swings_the_right_arm_forward():
+    """The docs' beckoning (5.1.3.1 Action Editing, steps 4 and 6) lifts the right arm of the standing
+    robot with servo 14 at pulse 500, then waves it with servo 20. Drawn, the right elbow comes in front
+    of its shoulder, to about its height, while the left arm stays down; servo 13 at the mirrored pulse
+    500 brings the left elbow forward the same way."""
+    down = ainex_world(AINEX_STANDING)
+    w = ainex_world(dict(AINEX_STANDING, r_sho_pitch=servo_rad("r_sho_pitch", 500)))
+    assert w["r_el_pitch"][0] > w["r_sho_roll"][0] + 0.05 and abs(w["r_el_pitch"][2] - w["r_sho_roll"][2]) < 0.03
+    assert w["l_el_pitch"] == pytest.approx(down["l_el_pitch"], abs=1e-12)
+    w = ainex_world(dict(AINEX_STANDING, l_sho_pitch=servo_rad("l_sho_pitch", 500)))
+    assert w["l_el_pitch"][0] > w["l_sho_roll"][0] + 0.05 and abs(w["l_el_pitch"][2] - w["l_sho_roll"][2]) < 0.03
 
 
 def test_the_page_receives_every_model():

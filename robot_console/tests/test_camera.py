@@ -593,17 +593,58 @@ def test_congestion_pauses_every_stream_until_resumed():
         assert a.state() == cam.LAGGING
     assert a.steady_offset() is None and cs.congestion() == ""    # quick time answers: not the link
     ref.last_rtt = 0.6                                      # the time answers slow down too: the link backs up
-    assert "arrive late while the robot's time answer took 0.60 s" in cs.congestion()
+    # the warning names the rule that fired, with its numbers (console spec §2.3)
+    assert re.match(r"R1: frames on /a arrive late while the robot's time answer took 0\.60 s \(at least 0\.3 s\), their "
+                    r"lags spanning \d\.\d s \(over 2\.4 s\) with no steady offset: lagging", cs.congestion()), cs.congestion()
     cs.pause(cs.congestion())
     assert set(rb.unsubs) == {"sub:/a:1", "sub:/b:2"} and {s.state() for s in cs.streams.values()} == {cam.PAUSED}
     cs.resume()
     assert rb.subs[-2:] == ["/a", "/b"] and not cs.paused
     ref.last_rtt = 1.4                                      # a time answer took 1.4 s
-    assert "took 1.4 s" in cs.congestion()
+    assert cs.congestion() == ("R2: the robot's time answer took 1.4 s (over 1 s, answered within the last 5 s): the "
+                               "link is backing up")
     ref.last_rtt = 0.01
     ref._inflight, ref._last_sent = True, c.t - 3.5        # unanswered for 3.5 s ...
     show(cs.streams["/b"], c, c.t)                          # ... while frames keep arriving
-    assert "late while frames keep arriving" in cs.congestion()
+    assert cs.congestion() == "R3: the robot's time answer is over 3 s late while frames keep arriving (the last within 1 s)"
+
+
+def test_each_stream_is_stopped_and_started_again_within_the_link_budget():
+    """Console spec §2.3 (both entry points): each stream can be stopped and started again. A stopped stream is
+    unsubscribed and OFF (no age shown); starting it again subscribes it at its cap, unless the cameras are paused on
+    congestion or it would take the cameras over the profile's link budget: refused, with the numbers (a stream's load
+    is its measured message size, or a 640x480 frame of its first encoding as base64 JSON, times its rate cap)."""
+    rb = FakeRb2()
+    specs = [cam.StreamSpec("/a", "sensor_msgs/Image", 5.0, encodings=("rgb8",), throttle_ms=500),
+             cam.StreamSpec("/b", "sensor_msgs/Image", 5.0, encodings=("rgb8",), throttle_ms=500),
+             cam.StreamSpec("/u", "sensor_msgs/Image", 2.0, tied=False, throttle_ms=500, on_demand=True)]
+    cs = cam.CameraSet(rb, specs)
+    a = cs.streams["/a"]
+    assert rb.subs == ["/a", "/b"]
+    assert cs.toggle("/a") == "/a: stopped"
+    assert rb.unsubs == ["sub:/a:1"] and a.sid is None and a.state() == cam.OFF
+    assert a.status_text() == "off: stopped by the operator, started again on request"
+    assert round(a.load_mbps(), 1) == 19.7                 # 640x480 rgb8 as base64 JSON at 2 frames/s
+    msg = cs.toggle("/a", budget_mbps=30)                  # /b takes 19.7 Mbit/s, /a would add 19.7
+    assert msg == ("/a: Not started: with it the cameras would take about 39 Mbit/s, over this robot's link budget of "
+                   "30 Mbit/s (20 in use, this stream about 20). Stop another stream first.")
+    assert rb.subs == ["/a", "/b"] and a.state() == cam.OFF and a.status_text().startswith("Not started")
+    b = cs.streams["/b"]
+    b.offer({"data": "x" * 1000})                          # a measured message: 1000 B of data + 300 B of JSON
+    assert b.last_bytes == 1300 and round(b.load_mbps(), 3) == 0.021
+    assert cs.toggle("/a", budget_mbps=30) == "/a: started"    # within the budget now
+    assert rb.subs == ["/a", "/b", "/a"] and a.sid and not a.refused and a.state() == cam.WAITING
+    cs.pause("R2: the robot's time answer took 1.4 s (over 1 s, answered within the last 5 s): the link is backing up")
+    assert cs.toggle("/a") == "/a: Not started: the cameras are paused (the link is congested); resume them first."
+    assert a.state() == cam.PAUSED
+    cs.resume()
+    assert rb.subs[-2:] == ["/a", "/b"] and not a.refused
+    assert cs.toggle("/b") == "/b: stopped"
+    cs.pause("R3: the robot's time answer is over 3 s late while frames keep arriving (the last within 1 s)")
+    assert b.state() == cam.OFF                            # a stream the operator stopped is not paused
+    cs.resume()
+    assert b.sid is None and b.state() == cam.OFF          # and stays off when the cameras resume
+    assert cs.toggle("/u").startswith("/u: not tied to a target") and "/u" not in rb.subs
 
 
 def test_compressed_frames_decode_and_other_formats_are_unsupported():
@@ -688,7 +729,7 @@ def test_teleop_pauses_when_time_answers_stop_while_frames_keep_coming():
         cs.poll()
         if cs.paused:
             break
-    assert cs.paused and "late while frames keep arriving" in cs.paused, (i, s.status_text())
+    assert cs.paused.startswith("R3: ") and "late while frames keep arriving" in cs.paused, (i, s.status_text())
     assert c.t - 1005.0 <= 5.0 and s.state() == cam.PAUSED
 
 
@@ -703,7 +744,7 @@ def test_teleop_pauses_on_a_late_time_answer():
         cs.poll()
         if cs.paused:
             break
-    assert cs.paused and "took 1.5 s" in cs.paused
+    assert cs.paused.startswith("R2: the robot's time answer took 1.5 s (over 1 s"), cs.paused
 
 
 def test_a_growing_backlog_pauses_through_poll_naming_the_round_trip():
@@ -723,7 +764,8 @@ def test_a_growing_backlog_pauses_through_poll_naming_the_round_trip():
             cs.poll()
         if cs.paused:
             break
-    assert re.search(r"arrive late while the robot's time answer took 0\.\d\d s \(at least 0\.3 s\)", cs.paused), cs.paused
+    assert re.match(r"R1: frames on \S+ arrive late while the robot's time answer took 0\.\d\d s \(at least 0\.3 s\), "
+                    r"their lags spanning \d\.\d s \(over 2\.4 s\)", cs.paused), cs.paused
 
 
 def test_sim_time_keeps_timing_the_answers_and_counts_unanswered_questions():
@@ -737,8 +779,8 @@ def test_sim_time_keeps_timing_the_answers_and_counts_unanswered_questions():
     assert rb.asked.count("/rosapi/get_time") >= 2 and ref.last_rtt is not None
     rb.rtt = 1.4
     run_frames(c, rb, cs, s, 6.0, 0.1)
-    assert "took 1.4 s" in cs.paused
+    assert cs.paused.startswith("R2: the robot's time answer took 1.4 s"), cs.paused
     c, rb, ref, cs, s = sim_set()
     rb.param_rtt = 8.0
     run_frames(c, rb, cs, s, 5.0, 0.1)
-    assert ref.sim is None and "late while frames keep arriving" in cs.paused
+    assert ref.sim is None and cs.paused.startswith("R3: ") and "late while frames keep arriving" in cs.paused

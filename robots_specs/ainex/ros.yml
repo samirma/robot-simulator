@@ -2,8 +2,10 @@
 #
 # Established by reading the pinned vendor source (Hiwonder/ainex @ e8fe2a8) and the stock
 # ROS Noetic packages its boot starts, on 2026-09-30. Nothing here was measured on a real
-# robot: every rate is read from code or launch files (rate_basis says which), and every
-# watchdog is derived from source (basis: source), not measured.
+# robot: each rate is read from code or launch files or, where they fix none (the board's
+# IMU, magnetometer and battery reports and the IMU pipeline fed by them), estimated
+# (rate_basis says which), and every watchdog is derived from source (basis: source), not
+# measured.
 #
 # Authoritative boot: start_app_node.service -> `roslaunch ainex_bringup bringup.launch`.
 # It starts the camera, the base (board driver, gait controller, IMU pipeline), the
@@ -11,10 +13,12 @@
 # vision nodes. The boot loads no robot_description and publishes no transform (the IMU
 # filter advertises /tf but never sends on it).
 #
-# Three boot data files are not in any pinned source (they live on the robot's SD image):
-# the action groups (/home/ubuntu/software/ainex_controller/ActionGroups/*.d6a), the LAB
-# colour thresholds (/home/ubuntu/software/lab_tool/lab_config.yaml) and the camera
-# calibration (/home/ubuntu/.ros/camera_info/head_camera.yaml). See boot.data_files.
+# Four boot files are not in any pinned source (they live on the robot's SD image): the
+# environment script the systemd unit runs roslaunch through
+# (/home/ubuntu/ros_ws/src/ainex_bringup/scripts/source_env.bash), the action groups
+# (/home/ubuntu/software/ainex_controller/ActionGroups/*.d6a), the LAB colour thresholds
+# (/home/ubuntu/software/lab_tool/lab_config.yaml) and the camera calibration
+# (/home/ubuntu/.ros/camera_info/head_camera.yaml). See boot.data_files.
 schema_version: 1
 robot_id: ainex
 name: AiNex
@@ -28,10 +32,49 @@ sources:
     branch: main
     revision: e8fe2a816797cf83054135160df5a82ec3596a69
     role: official source (boot launch files, drivers, gait controller, URDF xacro, configs)
-  - id: ainex_docs
-    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/
-    revision: retrieved 2026-09-30
-    role: official documentation (Raspberry Pi 5 version; Ubuntu 20.04 + ROS Noetic in the Docker container "AiNex"; camera 640x480, FOV 170 deg; servos HX-35H/HX-35HM/HX-12H)
+  - id: ainex_docs_ch1
+    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/1.ROS%20Robot%20Introductory%20Course.html
+    revision: 1.ROS Robot Introductory Course.html
+    sha256: 20015f6f941816ef9d89add963ba9e764d4b9eef51590cb275bf8fa215b0b9ee
+    retrieved: '2026-10-14'
+    role: >-
+      official documentation, Raspberry Pi 5 version ("AiNex v1.0 documentation"), chapter 1 "ROS
+      Robot Introductory Course": the live page, saved (two fetches, same digest). The docs site
+      publishes no source repository, and the Wayback Machine holds no copy of any AiNex docs page
+      (checked 2026-10-14). Read by section: 1.1.1 (Raspberry Pi 5, Ubuntu 20.04 with ROS Noetic;
+      the head camera module with 2 degrees of freedom), 1.2.1.3 "HD Camera" (FOV 170 deg, focal
+      length 3.2 mm, pixel size 3.4 um x 3.4 um, 640x480, USB 2.0, manual focus), 1.2.1.4 "HV Bus
+      Servo" (24 bus servos, HX-12H, HX-35H and HX-35HM) and 1.2.2.2 "Start the Robot" (the robot
+      standing after boot, image _static/media/chapter_1/section_4/media/image4.png).
+  - id: ainex_docs_ch5
+    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html
+    revision: 5.ROS Robot Control Course.html
+    sha256: a874c9bb4a10f38339e506af9f5086d1490b85a3b30ad69b08dc4c21db86795c
+    retrieved: '2026-10-14'
+    role: >-
+      official documentation, Raspberry Pi 5 version ("AiNex v1.0 documentation"), chapter 5 "ROS
+      Robot Control Course": the live page, saved in the same way as ainex_docs_ch1 (no source
+      repository, no archived copy). Read by section: 5.1.1.3 (the Docker container "AiNex"), 5.1.3.1 "Action
+      Editing" (the action-group folder /home/ubuntu/software/ainex_controller/ActionGroups; the
+      wave: servo 14 to pulse 500, servo 20 to 800, then servo 14 at 125 and servo 20 at 960 for
+      the initial standing posture, image _static/media/chapter_5/section_6/media/image11.png),
+      5.1.4.1 "Introduction to
+      Serial Bus Servo" (20 bus servos; 14 HX-35H, 10 in the lower limbs and 4 in the torso and
+      arms; 2 HX-35HM at the connection of torso and lower limbs; no HX-12H count; ids 0-253; only
+      the servo with the matching id executes a command), 5.2.4.1 (the gait tool's parameter table)
+      and 5.2.4.3-5.2.4.4 (walking through GaitManager.move and stop).
+  - id: ainex_product
+    url: https://web.archive.org/web/20261004041254id_/https://www.hiwonder.com/products/ainex
+    revision: '20261004041254'
+    sha256: 6940533d51b9c281acb0a5249a1f887ec3e342b477da8d2be3c305394fdf7bab
+    retrieved: '2026-10-14'
+    role: >-
+      official product page (Hiwonder's shop listing): https://www.hiwonder.com/products/ainex,
+      archived copy (Wayback Machine snapshot 20261004041254; sha256 of the raw copy as served,
+      gzip-encoded, fetched twice; the decoded HTML is 2051623 bytes, sha256 788abe6643fb6d4b...).
+      Read for: weight "2.25kg(Starter); 2.45kg(Standard)", size "193 * 135 * 415mm(Standard
+      Kit)", the camera "120° wide-angle, 1 megapixel, manual focus" and "2 DOF HD Wide-angle
+      Camera".
   - id: usb_cam
     url: https://github.com/ros-drivers/usb_cam
     revision: addab4a65fdf65c460fec2cc3eee8fab94699370
@@ -56,13 +99,31 @@ sources:
     role: "dependency, tag 0.7.10 (Noetic tf2_ros: TransformBroadcaster advertises /tf when constructed; read for behaviour)"
   - id: joystick_drivers
     url: https://github.com/ros-drivers/joystick_drivers
-    revision: 1.15.1
-    role: dependency (joy 1.15.1, the Noetic release; node `joystick`)
+    revision: dc64b4388209132cc68d99958a897a6a5c4d2310
+    role: dependency (joy 1.15.1, the Noetic release, tag 1.15.1, a lightweight tag on this commit; node `joystick`)
+  - id: diagnostics
+    url: https://github.com/ros/diagnostics
+    branch: noetic-devel
+    revision: 43557d53cd1073d01affc1ad5dd10a3eb9cd8782
+    role: "dependency diagnostic_updater 1.12.1, the Noetic release (joy's /diagnostics publisher; read for behaviour)"
+  - id: web_video_server
+    url: https://github.com/RobotWebTools/web_video_server
+    revision: c90d142831409ba215553890821db09a1fcaa4b5
+    role: "dependency (web_video_server 0.2.2, the Noetic release, tag 0.2.2; node web_video_server)"
+  - id: nodelet_core
+    url: https://github.com/ros/nodelet_core
+    branch: noetic-devel
+    revision: ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434
+    role: "dependency (nodelet 1.11.2, the Noetic release, tag 1.11.2: the nodelet manager /camera/manager and the loader /camera/rectify_color)"
   - id: ros_comm
     url: https://github.com/ros/ros_comm
     branch: noetic-devel
     revision: 30483a9f218f1545eec16d3934bf3cb042e2cb5b
     role: "dependency (roslaunch attribute handling; parameter names are stripped)"
+  - id: image_transport_plugins
+    url: https://github.com/ros-perception/image_transport_plugins
+    revision: 7825def310eaab518da912bc491266e76eda8742
+    role: "dependency of the optional image_transport plugin rows, release 1.15.0 (the Noetic release: compressed, compressedDepth and theora transports); read for behaviour, not declared by the vendor"
 
 boot:
   summary: >-
@@ -98,10 +159,22 @@ boot:
     - {source: ainex, path: src/ainex_calibration/config/mag_calib.yaml, role: magnetometer calibration matrix for ros_robot_controller}
     - {source: ainex, path: src/ainex_example/config/color_track_pid.yaml, role: app head-tracking PID gains}
     - {source: ainex, path: src/ainex_example/config/calib.yaml, role: "app calibration (center_x_offset 66, head_pan_offset -56)"}
-    - source: ainex_docs
+    - source: ainex
+      path: /home/ubuntu/ros_ws/src/ainex_bringup/scripts/source_env.bash
+      role: >-
+        environment script of the boot: the systemd unit runs `roslaunch ainex_bringup
+        bringup.launch` through it (start_app_node.service#L10), and start_app_node.sh sources it
+        before the same roslaunch (start_app_node.sh#L2), so every boot node inherits the
+        environment it sets (/app reads one variable the robot image sets, speaker_language,
+        app_node.py#L85; import.md, interface adaptations). NOT in
+        any pinned source: it is on the robot image (the pinned src/ainex_bringup/scripts holds
+        only start_app_node.sh); its path is the unit's.
+    - source: ainex
       path: /home/ubuntu/software/ainex_controller/ActionGroups/*.d6a
       role: >-
-        action groups played by /app/set_action. NOT in any pinned source: they ship on the
+        action groups played by /app/set_action, from MotionManager's action_path
+        (motion_manager.py#L16; the docs' action editing saves to the same folder, ainex_docs_ch5
+        5.1.3.1). NOT in any pinned source: they ship on the
         robot image. Format (motion_manager.py): SQLite table ActionGroup, one row per frame,
         column 1 = frame duration (ms), columns 2.. = pulse (0-1000) of servo id 1, 2, ...
         Names the pinned code plays (each name's source line is its group's
@@ -111,12 +184,16 @@ boot:
         move_up, put_down, place_block, right_hand_put_block, left_hand_put_block,
         crawl_left, crawl_right; three and four appear only in commented-out lines
         (hand_gesture_control_node.py#L66-L68).
-    - source: ainex_docs
+    - source: ainex
       path: /home/ubuntu/software/lab_tool/lab_config.yaml
-      role: LAB colour thresholds read by color_detection. NOT in any pinned source.
-    - source: ainex_docs
+      role: >-
+        LAB colour thresholds read by color_detection, from its LAB_CONFIG_PATH
+        (color_detection_node.py#L20). NOT in any pinned source: it is on the robot image.
+    - source: ainex
       path: /home/ubuntu/.ros/camera_info/head_camera.yaml
-      role: camera calibration loaded by usb_cam (camera_info_url). NOT in any pinned source.
+      role: >-
+        camera calibration loaded by usb_cam, from the launch's camera_info_url
+        (usb_cam.launch#L15). NOT in any pinned source: it is on the robot image.
   hardware: >-
     Raspberry Pi 5 (docs; Pi 4B in older kits) running Ubuntu 20.04 + ROS Noetic in the
     Docker container "AiNex"; workspace /home/ubuntu/ros_ws. STM32 controller board on
@@ -145,18 +222,150 @@ model:
       - >-
         Zero offsets / direction: the controller maps angle -> pulse as pulse = init + angle *
         (+-1000/240 deg) with init and direction from servo_controller.yaml; the URDF has no
-        servo mapping. init_pose.yaml angles applied to the URDF give feet parallel to each
-        other with the torso pitched 0.261 rad forward of the soles, consistent with the
-        gait's hip_pitch_offset 15 deg; no zero-offset conflict was found.
+        servo mapping. The controller's angle and the URDF joint angle differ in sign on
+        l_sho_roll, r_sho_roll, r_sho_pitch, head_pan and r_el_pitch (joint_directions). With
+        those directions, init_pose.yaml gives the feet parallel to each other with the torso
+        pitched 0.261 rad forward of the soles, consistent with the gait's hip_pitch_offset
+        15 deg, the upper arms hanging at the sides and the forearms pointing forward, as the
+        documentation shows the robot standing; no zero-offset conflict was found.
       - >-
         Limits: URDF +-2.09 rad on every joint; servo pulse range 0-1000 gives +-2.094 rad for
-        init 500, but l_knee [-1.005, 3.184], r_knee [-3.184, 1.005], l_sho_pitch
-        [-0.524, 3.665], r_sho_pitch [-3.665, 0.524]. The reachable range is the intersection.
+        init 500, but, in the controller's angles, l_knee [-1.005, 3.184], r_knee
+        [-3.184, 1.005], l_sho_pitch [-0.524, 3.665], r_sho_pitch [-3.665, 0.524] (on the URDF
+        axes both shoulder pitches [-0.524, 3.665]). The reachable range is the intersection.
+  # URDF joint angle = direction x the controller's joint angle (init_pose.yaml, the head
+  # commands, action-group frames: every angle ainex_controller turns into a pulse).
+  joint_directions:
+    - joints: [l_sho_roll, r_sho_roll]
+      direction: -1
+      basis: manufacturer
+      source:
+        - ainex_docs_ch1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L9
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L20
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_gazebo/launch/spwan_model.launch#L4-L5
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L989-L990
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1274-L1275
+      notes: >-
+        The documentation shows the robot after it stands up at boot (docs 1.2.2.2 "Start the
+        Robot", image _static/media/chapter_1/section_4/media/image4.png) with its upper arms
+        hanging at its sides. The URDF arms stand straight out sideways at zero and both
+        shoulder rolls turn about +X, so init_pose.yaml's l_sho_roll 1.293 / r_sho_roll -1.293
+        read on the URDF axes raise both arms above the shoulders; hanging, they are about
+        -1.3 / +1.3 there, as the vendor's own Gazebo spawn sets them (-J l_sho_roll -1.403,
+        r_sho_roll 1.403).
+    - joints: [r_sho_pitch]
+      direction: -1
+      basis: source
+      source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/servo_controller.yaml#L62-L71
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/servo_controller.yaml#L172-L181
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L932-L933
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1217-L1218
+        - ainex_docs_ch5
+      notes: >-
+        Both shoulder-pitch servos are flipped (min 1000 > max 0), servo 13 (left) at init 875
+        and servo 14 (right) at init 125, so the controller reaches l_sho_pitch [-0.524, 3.665]
+        rad and r_sho_pitch [-3.665, 0.524]: each arm swings 3.665 rad one way and 0.524 rad
+        the other. The URDF gives both joints the axis -Y, on which a positive angle swings the
+        hanging arm forward; both arms reach the same way (forward up past the head, 0.524 rad
+        back) only with the right servo's angle negated. The documentation's action-editing
+        lesson (5.1.3.1) raises the right hand to wave by setting servo 14 to pulse 500
+        (r_sho_pitch -1.571 in the controller's angle, forward on the URDF axis) and returns
+        it to the initial standing posture at 125. One vendor source conflicts and is not
+        followed: the controller's Gazebo mode (gazebo_sim true) publishes the gait's
+        r_sho_pitch angle unchanged to the URDF joint's position controller
+        /r_sho_pitch_controller/command whenever arm_swing_gain is not 0 (ainex_controller.py
+        L194-L203; r_sho_pitch is one of the 14 gait joints of joint_index, L26-L39), which
+        makes the direction +1 in the vendor's Gazebo simulation. The record keeps -1: the
+        robot's servos and documentation decide the real joint (above), and with +1 the right
+        arm would swing 3.665 rad backward and only 0.524 rad forward, the reverse of the left
+        arm; the Gazebo mode commands the URDF joints directly, with no servo mapping or servo
+        range, a simulation setting, not the hardware's.
+    - joints: [head_pan]
+      direction: -1
+      basis: source
+      source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L143-L150
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L709-L715
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L727-L731
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787
+      notes: >-
+        The app's find-ball sweep names its head poses left_down, left_up, center_up, right_up,
+        right_down with pan pulses 650, 650, 500, 350, 350: left is a pulse above 500, a
+        positive controller angle (servo 23, init 500, not flipped). Its head tracking raises
+        the pan pulse for an object left of the image centre (PIDTrack on width/2 - x), and it
+        kicks with the left foot when the head pan pulse is above 500. The URDF head_pan turns
+        about -Z, where a positive angle turns the head to the right.
+    - joints: [r_el_pitch]
+      direction: -1
+      basis: estimate
+      source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L10
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L21
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1046-L1047
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1331-L1332
+      notes: >-
+        ESTIMATE: no source shows which way an elbow-pitch servo turns. The controller's
+        angles of every left/right pair are mirrored (opposite signs in init_pose.yaml, here
+        l_el_pitch -0.1 / r_el_pitch 0.1; the shoulder pitches above). The URDF gives both
+        elbow pitches the axis -Y, along the upper arm, on which the mirror image of an angle
+        is the same angle, so one side's direction is -1. Which side is in no source: the
+        right side is taken, as for the shoulder pitch, whose URDF axis is the same. The init
+        pose turns it 0.1 rad.
+    - joints: [l_el_pitch]
+      direction: 1
+      basis: estimate
+      notes: >-
+        ESTIMATE: the side left as the URDF's by the r_el_pitch row's estimate.
+    - joints: [l_hip_yaw, l_hip_roll, l_hip_pitch, l_knee, l_ank_pitch, l_ank_roll, r_hip_yaw, r_hip_roll, r_hip_pitch, r_knee, r_ank_pitch, r_ank_roll]
+      direction: 1
+      basis: source
+      source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L26-L39
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L194-L203
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml
+      notes: >-
+        The controller's Gazebo mode sends the gait's leg angles unchanged to the URDF joints
+        (ainex_controller.py L194-L203, for the 14 gait joints of joint_index: the legs and
+        both shoulder pitches, where it conflicts with the r_sho_pitch row), and
+        init_pose.yaml's leg angles on the URDF axes stand the robot in a symmetric crouch on
+        flat, parallel soles (import.md, adaptation 7).
+    - joints: [l_sho_pitch, head_tilt]
+      direction: 1
+      basis: source
+      source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/servo_controller.yaml#L62-L71
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L143-L150
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L843-L844
+      notes: >-
+        l_sho_pitch: the left servo reaches 3.665 rad on the positive side, forward on the URDF
+        axis (r_sho_pitch row); the controller's Gazebo mode agrees (ainex_controller.py
+        L194-L203). head_tilt: the find-ball sweep's down poses use tilt pulse 300,
+        below its 500 up poses, a negative controller angle; the URDF head_tilt turns about -Y,
+        where a positive angle tilts the head up.
+    - joints: [l_el_yaw, r_el_yaw]
+      direction: 1
+      basis: manufacturer
+      source:
+        - ainex_docs_ch1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L11
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L22
+      notes: >-
+        With the upper arms hanging, init_pose.yaml's l_el_yaw -1.926 / r_el_yaw 1.926 on the
+        URDF axes bend both forearms forward, as the documentation's standing robot holds them
+        (docs 1.2.2.2, the shoulder-roll row's image); negated they would point backward.
+    - joints: [l_gripper, r_gripper]
+      direction: 1
+      basis: estimate
+      notes: >-
+        ESTIMATE: no source shows which way a gripper servo turns; the init pose holds both at
+        0. Taken as the URDF's.
 
 nodes:
   - {name: /camera, package: usb_cam, executable: usb_cam_node, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/usb_cam.launch#L8-L16}
-  - {name: /camera/manager, package: nodelet, executable: nodelet, notes: "nodelet manager (args manager --no-bond)", source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8}
-  - {name: /camera/rectify_color, package: nodelet, executable: nodelet, notes: "load image_proc/rectify into /camera/manager --no-bond", source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L11-L17}
+  - {name: /camera/manager, package: nodelet, executable: nodelet, notes: "nodelet manager (args manager --no-bond): a nodelet::Loader that offers load_nodelet, unload_nodelet and list. The image_proc/rectify nodelet loaded into it runs in its process, so the nodelet's topics and service register with the master under this node (ROS 1 has one node per process); their private names stay /camera/rectify_color/*", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/nodelet.cpp#L315-L320", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/loader.cpp#L76-L86"]}
+  - {name: /camera/rectify_color, package: nodelet, executable: nodelet, notes: "load image_proc/rectify into /camera/manager --no-bond: the loader asks the manager to load the nodelet named /camera/rectify_color (its own node name) and, without a bond, only waits to unload it at shutdown; it has no endpoint of its own; the nodelet's endpoints are the manager's (/camera/manager), under the private namespace /camera/rectify_color", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L11-L17", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/nodelet.cpp#L336-L379"]}
   - {name: /sensor, package: ainex_sdk, executable: sensor_node.py, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/launch/sensor_node.launch#L3}
   - {name: /ros_robot_controller, package: ros_robot_controller, executable: ros_robot_controller_node.py, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/launch/ros_robot_controller_node.launch#L6-L10}
   - {name: /ainex_controller, package: ainex_kinematics, executable: ainex_controller.py, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/launch/ainex_controller.launch#L5-L9}
@@ -164,7 +373,7 @@ nodes:
   - {name: /imu_filter, package: imu_complementary_filter, executable: complementary_filter_node, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/imu.launch#L30-L40}
   - {name: /joystick, package: joy, executable: joy_node, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/joystick_control.launch#L3-L7}
   - {name: /joystick_control, package: ainex_peripherals, executable: joystick_control.py, notes: "init_node(anonymous=True), but roslaunch passes __name:=joystick_control, which rospy honours", source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/joystick_control.launch#L9}
-  - {name: /web_video_server, package: web_video_server, executable: web_video_server, notes: "HTTP MJPEG server (port 8080 default); subscribes to image topics only while an HTTP client streams one; no ROS topics, services or parameters of its own at boot", source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_bringup/launch/bringup.launch#L34}
+  - {name: /web_video_server, package: web_video_server, executable: web_video_server, notes: "HTTP MJPEG server (port 8080 default); subscribes to image topics only while an HTTP client streams one; no ROS topics, services or parameters of its own at boot: it reads its private parameters (port, verbose, address, server_threads, ros_threads, publish_rate, default_stream_type) with defaults and the launch sets none", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_bringup/launch/bringup.launch#L34", "https://github.com/RobotWebTools/web_video_server/blob/c90d142831409ba215553890821db09a1fcaa4b5/src/web_video_server.cpp#L56-L67", "https://github.com/RobotWebTools/web_video_server/blob/c90d142831409ba215553890821db09a1fcaa4b5/src/web_video_server.cpp#L153-L186"]}
   - {name: /color_detection, package: ainex_example, executable: color_detection_node.py, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.launch#L22-L28}
   - {name: /face_detect, package: ainex_example, executable: face_detect_node.py, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.launch#L20-L24}
   - {name: /app, package: ainex_app, executable: app_node.py, notes: "init_node('app', anonymous=True); roslaunch's __name:=app wins", source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/launch/start.launch#L18-L20}
@@ -182,10 +391,70 @@ topics:
   - name: /app/set_walking_param
     type: ainex_interfaces/AppWalkingParam
     direction: in
-    nodes: [/ainex_controller]
+    nodes:
+    - /ainex_controller
     rate: non_periodic
-    notes: Simplified gait (speed 1-4, height m, x m, y m, angle deg); the controller substitutes fixed presets per speed (#L386-L592).
+    notes: Simplified gait (speed 1-4, height m, x m, y m, angle deg); the controller substitutes fixed presets per speed
+      (#L386-L592).
     source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L161
+    command:
+      fields:
+      - field: speed
+        unit: gait preset (1 slowest .. 4 fastest)
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_interfaces/msg/AppWalkingParam.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L386-L592
+        notes: 'int16, not range-checked: 4, 3, 2, 1 set period_time 300, 400, 500, 600 ms with fixed swing/offset figures
+          and replace a non-zero x, y or angle by fixed magnitudes (copysign); any other value keeps the previous period and
+          uses the clamped x, y and angle as given'
+      - field: height
+        unit: m (init_z_offset)
+        min: 0.015
+        max: 0.06
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L70
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L391-L395
+        notes: clamped to body_height_range
+      - field: x
+        unit: m per step (x_move_amplitude)
+        min: -0.05
+        max: 0.05
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L72
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L397-L401
+        notes: clamped to x_amplitude_range; for speed 1-4 a non-zero value becomes a preset magnitude
+      - field: y
+        unit: m per step (y_move_amplitude)
+        min: -0.05
+        max: 0.05
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L73
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L402-L406
+        notes: clamped to y_amplitude_range; for speed 1-4 a non-zero value becomes a preset magnitude
+      - field: angle
+        unit: deg per step (angle_move_amplitude)
+        min: -10
+        max: 10
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L77
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L408-L412
+        notes: clamped to angle_amplitude_range; for speed 1-4 a non-zero value becomes a preset magnitude
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: the message only replaces the gait parameters (it does not start walking);
+          a walk started with /walking/command start continues with them until /walking/command stop, as motions[walk], and
+          nothing times them out'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L386-L592
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L182-L246
+      stop: /walking/command stop (the walk motion's stop); the parameters persist until the next set_param, set_walking_param
+        or a gait reset by /walking/init_pose
+      notes: The app's gait parameters for the walk the client then starts with /walking/command start (motions[walk]).
   - name: /app/set_action
     type: std_msgs/String
     direction: in
@@ -212,26 +481,371 @@ topics:
     direction: out
     nodes: [/ainex_controller]
     rate: non_periodic
-    notes: True when gait output starts, False when the walk has finished; published on transitions only (#L189-L230).
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L165
+    notes: >-
+      True when gait output starts, False when the walk has finished; published on transitions only (#L189-L230).
+      /joystick_control and /app each subscribe through their GaitManager (gait_manager.py#L46, created at
+      start, joystick_control.py#L39, app_node.py#L100).
+    internal_subscribers: [/joystick_control, /app]
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L165
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L46
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/scripts/joystick_control.py#L39
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L100
 
   # ---------------- board driver: /ros_robot_controller (loop freq 100 Hz) ----------------
   - name: /ros_robot_controller/bus_servo/set_position
     type: ros_robot_controller/SetBusServosPosition
     direction: in
-    nodes: [/ros_robot_controller]
+    nodes:
+    - /ros_robot_controller
     rate: non_periodic
-    internal_publishers: [/ainex_controller, /app]
-    notes: "{duration s, [{id, position pulse 0-1000}]}. While walking, ainex_controller streams one frame per servo_control_cycle (0.02 s) with duration 0 (ainex_controller.py#L209)."
+    internal_publishers:
+    - /ainex_controller
+    - /app
+    notes: '{duration s, [{id, position pulse}]}, pulses 0-1000 over the servo''s 240 deg. While walking, ainex_controller
+      streams frames with duration 0, at most one per servo_control_cycle (0.02 s) (ainex_controller.py#L187-L223).'
     source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L47
-  - {name: /ros_robot_controller/bus_servo/set_state, type: ros_robot_controller/SetBusServoState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, notes: "per-servo id/position/offset/limits/torque/save/stop", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L46"}
-  - {name: /ros_robot_controller/pwm_servo/set_state, type: ros_robot_controller/SetPWMServoState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L51"}
+    command:
+      fields:
+      - field: duration
+        unit: s
+        min: 0.0
+        max: 65.535
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L438-L440
+        notes: 'not validated or clamped: the SDK sends int(duration*1000) as two bytes (& 0xFF, >> 8 & 0xFF), so the effective
+          move time is that value modulo 65536 ms; larger and negative values wrap. 0 = as fast as the servo can (the gait
+          streams frames with duration 0, ainex_controller.py#L209)'
+      - field: position[].id
+        unit: bus servo id
+        min: 0
+        max: 255
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoPosition.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L441-L443
+        notes: 'msg uint16; the SDK packs it as one byte (struct ''<B''), so an id > 255 raises struct.error inside the callback
+          and NOTHING of that message is sent (buf_write runs after the loop). The AiNex servos are ids 1-24 (ainex_controller.py#L42-L65);
+          a servo takes an id 0-253 (ainex_docs_ch5 5.1.4.1). 254 is the broadcast id the SDK uses (bus_servo_read_id
+          defaults to it, ros_robot_controller_sdk.py#L465-L466; its self-test re-addresses whatever servo is connected
+          with set_id 254 and reads the new id back from 254, #L561-L565), so a position for 254 reaches every servo on
+          the bus; what the board does with an id no servo has is not in any pinned source'
+      - field: position[].position
+        unit: servo pulse (1000 pulses = 240 deg)
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoPosition.msg#L2
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L443
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L24-L25
+        notes: 'min/max are what the code enforces: msg uint16, SDK struct ''<H'' (no clamp anywhere in node or SDK, ros_robot_controller_node.py#L121-L126).
+          The servo''s working range is 0-1000 (ainex_controller.py#L24 maps 1000 pulses to 240 deg; the SDK self-test sets
+          angle limits 0-1000, ros_robot_controller_sdk.py#L577-L578), but a value 1001-65535 is passed to the board unchanged;
+          whether the board or servo clamps it is not in any pinned source'
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: a position target with a move time; the node only forwards it (no timer,
+          ros_robot_controller_node.py#L121-L126) and the SDK has no timer (ros_robot_controller_sdk.py#L438-L444); the STM32
+          board firmware is in no pinned source, so whether the board itself times out or limits a command is not established'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L121-L126
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L438-L444
+      stop: 'none needed (a position move ends at the target after duration). To halt servos mid-move: /ros_robot_controller/bus_servo/set_state
+        with stop: [1] per servo (SDK bus_servo_stop, sub-command 0x03; its firmware semantics are not in any pinned source);
+        enable_torque: [1, 0] unpowers a servo. While the gait is enabled, /ainex_controller overwrites leg/shoulder-pitch
+        targets every gait frame.'
+      notes: 'The same wire the head/walk/action_group motions use internally (MotionManager.set_servos_position, motion_manager.py#L23-L42).
+        Empty position[] sends nothing (node#L125). 0-1000 is the servo''s range, not a check the code makes; the gait sends
+        a frame at most every servo_control_cycle (0.02 s): it waits longer when a joint moves more than 0.2 s/60 deg allows
+        and sends nothing while joint_max_move < 0.24 (ainex_controller.py#L187-L223).'
+  - name: /ros_robot_controller/bus_servo/set_state
+    type: ros_robot_controller/SetBusServoState
+    direction: in
+    nodes:
+    - /ros_robot_controller
+    rate: non_periodic
+    notes: per-servo id/position/offset/limits/torque/save/stop
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L46
+    command:
+      fields:
+      - field: duration
+        unit: s
+        min: 0.0
+        max: 65.535
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L438-L440
+        notes: 'not validated or clamped: the SDK sends int(duration*1000) as two bytes (& 0xFF, >> 8 & 0xFF), so the effective
+          move time is that value modulo 65536 ms; larger and negative values wrap. 0 = as fast as the servo can (the gait
+          streams frames with duration 0, ainex_controller.py#L209)'
+      - field: state[].present_id
+        unit: '[flag, servo id]'
+        min: 0
+        max: 255
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoState.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L143-L144
+        notes: every sub-field of BusServoState is a uint16[] (offset an int16[]) whose element 0 is an apply flag; a state
+          row is processed only when present_id[0] != 0, and present_id[1] is the servo addressed (254 addresses every servo,
+          as for bus_servo/set_position). Packed '<B' by every SDK call (struct.error above 255)
+      - field: state[].position
+        unit: '[flag, servo pulse]'
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L148-L150
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L172-L173
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L443
+        notes: collected and sent as one bus_servo_set_position(msg.duration, ...) after the loop; same '<H' bound and same
+          0-1000 servo working range (not enforced) as bus_servo/set_position
+      - field: state[].enable_torque
+        unit: '[flag, 0|non-zero]'
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L163-L165
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L395-L401
+        notes: 'non-zero -> torque on (0x0B), 0 -> torque off (0x0C): powers/unpowers the servo (the robot goes limp)'
+      - field: state[].stop
+        unit: '[flag]'
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L169-L175
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L433-L436
+        notes: flag only; the ids are sent in one bus_servo_stop (sub-command 0x03). What the servo does on stop is not in
+          any pinned source
+      - field: state[].target_id
+        unit: '[flag, new servo id]'
+        min: 0
+        max: 255
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L145-L147
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L403-L406
+        notes: configuration (re-addresses the servo), not motion; '<B'
+      - field: state[].offset
+        unit: '[flag, offset] (unit not stated in the pinned source; pulses implied)'
+        min: -128
+        max: 127
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoState.msg#L4
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L151-L153
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L408-L411
+        notes: msg int16[], SDK packs int(offset) as int8 '<b' (struct.error outside -128..127). Whether setting an offset
+          moves the horn is not in any pinned source; save_offset persists it
+      - field: state[].position_limit
+        unit: '[flag, low, high] servo pulse'
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L154-L156
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L418-L421
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L577-L578
+        notes: configuration; '<HH'; SDK self-test uses [0, 1000]
+      - field: state[].voltage_limit
+        unit: '[flag, low, high] (unit not stated; the SDK self-test''s 4500/14500 imply mV)'
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L157-L159
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L423-L426
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L571-L572
+        notes: configuration; '<HH'
+      - field: state[].max_temperature_limit
+        unit: '[flag, limit] (unit not stated; self-test 85 implies deg C)'
+        min: 0
+        max: 127
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L160-L162
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L428-L431
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L574-L575
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoState.msg#L9
+        notes: 'configuration. The msg field is uint16[] (BusServoState.msg#L9), so nothing below 0 reaches the SDK, which
+          packs the limit as int8 ''<b'' (sdk#L428-L431): 0-127 is sent as that byte (and reads back the same, sdk#L483-L484);
+          128 and above raise struct.error inside the callback, which ends it there: the configuration writes the loop
+          already made stay sent, while this row''s enable_torque and save_offset, every later state row and the collected
+          position and stop are not sent (node#L143-L175). The vendor''s servo tutorial asks for 0-85 (ainex_tutorial
+          set_serial_servo_status.py#L70); what the servo does with a limit above 85 is not in any pinned source'
+      - field: state[].save_offset
+        unit: '[flag]'
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L166-L168
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L413-L416
+        notes: configuration (persists the offset)
+      - field: state[].voltage, state[].temperature
+        unit: '-'
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/BusServoState.msg#L5-L6
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L139-L175
+        notes: present in the message but ignored by set_state (read-back fields)
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: one-shot servo writes (each config write followed by a 0.02 s sleep in
+          the SDK); no timer in node or SDK; the STM32 board firmware is in no pinned source, so whether the board itself
+          times out or limits a command is not established'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L139-L175
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L395-L444
+      stop: 'itself: stop: [1] (bus_servo_stop) or enable_torque: [1, 0]; a position move otherwise ends at its target'
+      notes: 'Actuating parts: position (moves), enable_torque (powers/unpowers), stop (halts). Every field is a [flag,
+        value...] array whose element 0 says whether to apply it; voltage and temperature are read-back fields set_state
+        ignores.'
+  - name: /ros_robot_controller/pwm_servo/set_state
+    type: ros_robot_controller/SetPWMServoState
+    direction: in
+    nodes:
+    - /ros_robot_controller
+    rate: non_periodic
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L51
+    command:
+      fields:
+      - field: duration
+        unit: s
+        min: 0.0
+        max: 65.535
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L359-L361
+        notes: 'not validated or clamped: the SDK sends int(duration*1000) as two bytes (& 0xFF, >> 8 & 0xFF), so the effective
+          move time is that value modulo 65536 ms; larger and negative values wrap. 0 = as fast as the servo can (the gait
+          streams frames with duration 0, ainex_controller.py#L209)'
+      - field: state[].id
+        unit: PWM servo port (uint16[], element 0 used)
+        min: 0
+        max: 255
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/PWMServoState.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L90-L94
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L29
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L362-L363
+        notes: '''<B''; the board has PWM ports 1-4 (SDK comment L29). No flag element here: the node only checks that id
+          and position lists are non-empty and uses element 0'
+      - field: state[].position
+        unit: PWM pulse (unit not stated in the pinned source; the SDK self-test's 1500 implies microseconds)
+        min: 0
+        max: 65535
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/PWMServoState.msg#L2
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L91-L92
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L363
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L592-L594
+        notes: only the '<H' packing bounds it; no clamp in node or SDK
+      - field: state[].offset
+        unit: offset (unit not stated)
+        min: -128
+        max: 127
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/PWMServoState.msg#L3
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L93-L94
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L366-L368
+        notes: int8 '<b'; sent immediately, before the position write
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: one-shot position write, no timer in node or SDK; the STM32 board firmware
+          is in no pinned source, so whether the board itself times out or limits a command is not established'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L88-L97
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L359-L368
+      stop: 'none: the SDK has no PWM stop command; a new position replaces the target'
+      notes: 'The AiNex''s 24 servos are serial bus servos (boot.hardware); nothing in the pinned source uses the PWM ports,
+        so on the AiNex this drives only whatever is plugged into them. The driver writes pwm_servo_set_offset(1, 0) at start
+        (node#L56). Aside: /ros_robot_controller/pwm_servo/get_state uses PWMServoState, which the node never imports (import
+        list node#L15, use #L109), so any call with a non-empty cmd fails with NameError.'
   - {name: /ros_robot_controller/set_led, type: ros_robot_controller/LedState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L40"}
   - {name: /ros_robot_controller/set_buzzer, type: ros_robot_controller/BuzzerState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, internal_publishers: [/app], source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L41"}
   - {name: /ros_robot_controller/set_oled, type: ros_robot_controller/OLEDState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L42"}
-  - {name: /ros_robot_controller/set_motor, type: ros_robot_controller/MotorsState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, notes: "generic board driver; the AiNex has no DC motors", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L43"}
+  - name: /ros_robot_controller/set_motor
+    type: ros_robot_controller/MotorsState
+    direction: in
+    nodes:
+    - /ros_robot_controller
+    rate: non_periodic
+    notes: generic board driver; the AiNex has no DC motors
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L43
+    command:
+      fields:
+      - field: data[].id
+        unit: DC motor port
+        min: 1
+        max: 256
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/MotorState.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L79-L83
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L336-L340
+        notes: 'sent as one byte int(id - 1) (''<B''): id 0 or > 256 raises struct.error and nothing is sent. The board has
+          ports 1-4 (the node zeroes 1-4, node#L57)'
+      - field: data[].rps
+        unit: rps by the field name (revolutions per second; no other unit is stated)
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/MotorState.msg#L2
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L81-L83
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L339
+        notes: 'NOT bounded: float64 cast to float32 (''<f''), no clamp in node or SDK; board-side limits are not in any pinned
+          source'
+      - field: data[].duty
+        unit: '-'
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/MotorState.msg#L3
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L81-L82
+        notes: ignored by set_motor
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: the node forwards each message once (sub-command 0x01) and never re-sends
+          or times it out; it zeroes motors 1-4 only at start and on shutdown (node#L57, #L67-L68); the STM32 board firmware
+          is in no pinned source, so whether the board itself times out or limits a command is not established (a lost publisher
+          would leave a motor at its last speed unless the firmware has a timeout)'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L57
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L67-L68
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L79-L83
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L336-L340
+      stop: 'itself with rps 0 for each motor (what the driver does at start/shutdown: set_motor_speed([[1,0],[2,0],[3,0],[4,0]]))'
+      notes: 'Generic board driver: the AiNex has no DC motors (boot.hardware), so on the AiNex it moves nothing.'
   - {name: /ros_robot_controller/set_rgb, type: ros_robot_controller/RGBsState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, internal_publishers: [/app], source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L44"}
-  - {name: /ros_robot_controller/set_motor_duty, type: ros_robot_controller/MotorsState, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, notes: "callback reads msg.id/msg.duty, which MotorsState lacks (vendor bug)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L45"}
+  - name: /ros_robot_controller/set_motor_duty
+    type: ros_robot_controller/MotorsState
+    direction: in
+    nodes:
+    - /ros_robot_controller
+    rate: non_periodic
+    notes: callback reads msg.id/msg.duty, which MotorsState lacks (vendor bug)
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L45
+    command:
+      fields:
+      - field: data[] (id, rps, duty)
+        unit: '-'
+        min: null
+        max: null
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/msg/MotorsState.msg#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L103-L104
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L353-L357
+        notes: 'never read: the callback reads msg.id and msg.duty, which MotorsState does not have, so every message raises
+          AttributeError and nothing reaches the board'
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: inert (no command is ever sent)'
+        date: '2026-10-13'
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L103-L104
+      stop: n/a (inert)
+      notes: Intended DC-motor duty command (SDK sub-command 0x05), inert as pinned. in addition, even with msg.id/msg.duty
+        the SDK would fail, because set_motor_duty iterates the flat list [id, duty] and indexes i[0] (sdk#L355-L356).
   - {name: /ros_robot_controller/enable_reception, type: std_msgs/Bool, direction: in, nodes: [/ros_robot_controller], rate: non_periodic, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L49"}
   - name: /ros_robot_controller/imu_raw
     type: sensor_msgs/Imu
@@ -244,8 +858,11 @@ topics:
       the board has reported one (queue of 1). The board firmware's IMU report rate is not in
       any pinned source; 100 Hz is the loop cap, taken as the rate. Needs real-robot measurement.
     frame_id: imu_link
-    notes: accel in m/s^2 (g * 9.80665), gyro in rad/s, orientation all zero, fixed covariances (#L256-L300).
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L33
+    notes: accel in m/s^2 (g * 9.80665), gyro in rad/s, orientation all zero, fixed covariances (#L256-L300). /imu_calib's input (imu.launch#L24-L28).
+    internal_subscribers: [/imu_calib]
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L33
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/imu.launch#L24-L28
   - name: /ros_robot_controller/mag_raw
     type: sensor_msgs_ext/magnetometer
     direction: out
@@ -253,7 +870,17 @@ topics:
     rate: 100
     rate_basis: estimate
     rate_note: Published with each 9-axis IMU report (same loop as imu_raw). Whether the board reports 9 axes is not in the pinned source; the boot's use_mag:=true and mag_calib.yaml imply it does.
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L34
+    notes: >-
+      The board's raw magnetometer values (the SDK unpacks nine float32, ros_robot_controller_sdk.py#L210-L222),
+      published unchanged (ros_robot_controller_node.py#L285-L290), although the message type
+      documents tesla (magnetometer.msg). The raw unit is in no pinned source; ESTIMATE
+      microtesla, from the vendor's calibration of them (mag_calib.yaml, see
+      /ros_robot_controller/mag and import.md, Estimates). Has no header.
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L34
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L285-L290
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L210-L222
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/ros-sensor_msgs_ext/msg/magnetometer.msg#L1-L5
   - name: /ros_robot_controller/mag
     type: sensor_msgs/MagneticField
     direction: out
@@ -262,22 +889,49 @@ topics:
     rate_basis: estimate
     rate_note: As mag_raw; calibrated with the 4x4 matrix ~calibration (mag_calib.yaml).
     frame_id: ""
-    notes: "header.frame_id is left empty: the driver sets only the stamp (ros_robot_controller_node.py#L293-L299)"
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L35
-  - {name: /ros_robot_controller/joy, type: sensor_msgs/Joy, direction: out, nodes: [/ros_robot_controller], rate: non_periodic, notes: "gamepad data relayed by the board, only when it reports one", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L36"}
-  - {name: /ros_robot_controller/sbus, type: ros_robot_controller/Sbus, direction: out, nodes: [/ros_robot_controller], rate: non_periodic, notes: "only when an SBUS receiver reports", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L37"}
+    notes: >-
+      header.frame_id is left empty: the driver sets only the stamp (ros_robot_controller_node.py#L293-L299).
+      magnetic_field = A raw + b in tesla (sensor_msgs/MagneticField), with A the upper-left 3x3 block
+      and b the last column of ~calibration (#L291-L292). The vendor made that matrix with
+      calibration_imu's magnetometer tool on mag_raw (mag_calibration.launch), which sets A to the
+      true field strength in tesla (entered in nT, divided by 1e9) over the fitted ellipsoid's radii
+      in raw units, after a shift by the ellipsoid's centre (calibrator.cpp#L255-L283,
+      fmain.cpp#L135-L154). A's axes, 0.944e-6, 1.102e-6 and 1.120e-6 T per raw unit, put the
+      fitted radii within 12 % of the true field: a raw unit is about one microtesla (in gauss the
+      radius would be about 0.5 and the scale about 1e-4 T per unit, in milligauss about 1e-7).
+      The centre, -A^-1 b = (-59.9, 62.8, -163.3) raw units, is that unit's hard-iron offset.
+      /imu_filter's magnetometer input (use_mag true, imu.launch#L31, #L39).
+    internal_subscribers: [/imu_filter]
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L35
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/imu.launch#L30-L40
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L291-L299
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_calibration/config/mag_calib.yaml
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_calibration/launch/mag_calibration.launch
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/ros-calibration_imu/src/magnetometer/calibration/calibrator.cpp#L255-L283
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/ros-calibration_imu/src/magnetometer/gui/fmain.cpp#L135-L154
+  - {name: /ros_robot_controller/joy, type: sensor_msgs/Joy, direction: out, nodes: [/ros_robot_controller], rate: non_periodic, frame_id: "", notes: "gamepad data relayed by the board, only when it reports one; header.frame_id is left empty, the driver sets only the stamp (ros_robot_controller_node.py#L239-L246)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L36"}
+  - {name: /ros_robot_controller/sbus, type: ros_robot_controller/Sbus, direction: out, nodes: [/ros_robot_controller], rate: non_periodic, frame_id: "", notes: "only when an SBUS receiver reports; header.frame_id is left empty, the driver sets only the stamp (ros_robot_controller_node.py#L248-L254)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L37"}
   - {name: /ros_robot_controller/button, type: ros_robot_controller/ButtonState, direction: out, nodes: [/ros_robot_controller], rate: non_periodic, notes: "board key click/press events", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L38"}
   - name: /ros_robot_controller/battery
     type: std_msgs/UInt16
     direction: out
     nodes: [/ros_robot_controller]
-    rate: non_periodic
+    rate: 1
+    rate_basis: estimate
+    rate_note: >-
+      The board reports its battery voltage in a periodic system report, which the SDK queues
+      (queue of 1, ros_robot_controller_sdk.py#L117, #L138-L142, #L180-L190) and the node's
+      100 Hz loop publishes once per report (#L221-L229). The report interval is the board
+      firmware's and in no pinned source: ESTIMATE once per second, 1 Hz (import.md,
+      Estimates). Needs real-robot measurement.
     notes: >-
       Battery voltage as the raw uint16 the board reports (unit not stated in the pinned
-      source), published whenever the board sends a system report. The board's
-      report interval is not in any pinned source, so no rate can be recorded (needs
-      measurement on the real robot).
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L39
+      source; import.md, Estimates, takes millivolts), one message per system report.
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L39
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L221-L229
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L180-L190
 
   # ---------------- IMU pipeline (imu.launch) ----------------
   - name: /imu_corrected
@@ -288,7 +942,11 @@ topics:
     rate_basis: estimate
     rate_note: One output per /ros_robot_controller/imu_raw input, after the first 100 samples (gyro bias calibration, apply_calib.cpp#L77-L94).
     frame_id: imu_link
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/imu_calib/src/apply_calib.cpp#L71-L72
+    notes: /imu_filter's input (imu/data_raw, imu.launch#L37).
+    internal_subscribers: [/imu_filter]
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/imu_calib/src/apply_calib.cpp#L71-L72
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/imu.launch#L37
   - name: /imu
     type: sensor_msgs/Imu
     direction: out
@@ -297,8 +955,13 @@ topics:
     rate_basis: estimate
     rate_note: One output per synchronised (/imu_corrected, /ros_robot_controller/mag) pair (use_mag true), i.e. the IMU rate.
     frame_id: imu_link
-    notes: Orientation from the complementary filter (world frame ENU); publish_tf defaults to false, so no transform is sent (/tf is advertised all the same, see below).
-    source: https://github.com/CCNYRoboticsLab/imu_tools/blob/c6118a2ef3299a9deab419b68c6a7d4e070b4ff7/imu_complementary_filter/src/complementary_filter_ros.cpp#L53-L80
+    notes: >-
+      Orientation from the complementary filter (world frame ENU); publish_tf defaults to false, so no transform
+      is sent (/tf is advertised all the same, see below). No boot node subscribes at start: /app subscribes only
+      in its fall-and-rise mode (prepare_imu, app_node.py#L374-L386).
+    source:
+      - https://github.com/CCNYRoboticsLab/imu_tools/blob/c6118a2ef3299a9deab419b68c6a7d4e070b4ff7/imu_complementary_filter/src/complementary_filter_ros.cpp#L53-L80
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L374-L386
   - name: /tf
     type: tf2_msgs/TFMessage
     direction: out
@@ -324,8 +987,18 @@ topics:
     rate_basis: source
     rate_note: "usb_cam ~framerate is not set by the launch; its default 30 drives the capture loop (usb_cam_node.cpp#L101, #L258)."
     frame_id: camera
-    notes: 640x480, encoding rgb8 (YUYV converted), stamped at grab time (usb_cam.cpp#L1240-L1255).
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/usb_cam.launch#L8-L16
+    notes: >-
+      640x480, encoding rgb8 (YUYV converted), stamped at grab time (usb_cam.cpp#L1240-L1255). No boot node
+      subscribes at start; boot nodes subscribe on demand: the rectify nodelet (in /camera/manager) while
+      /camera/image_rect_color has a subscriber (rectify.cpp#L96-L111), /color_detection and /face_detect
+      after their enter service (color_detection_node.py#L74-L78, face_detect_node.py#L70-L74), and
+      /web_video_server while an HTTP client streams it (web_video_server.cpp#L153-L186).
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/usb_cam.launch#L8-L16
+      - https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L96-L111
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L74-L78
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L70-L74
+      - https://github.com/RobotWebTools/web_video_server/blob/c90d142831409ba215553890821db09a1fcaa4b5/src/web_video_server.cpp#L153-L186
   - name: /camera/camera_info
     type: sensor_msgs/CameraInfo
     direction: out
@@ -334,14 +1007,17 @@ topics:
     rate_basis: source
     rate_note: Published with every image (image_transport CameraPublisher).
     frame_id: camera
-    source: https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L236-L253
+    notes: No boot node subscribes at start; the rectify nodelet subscribes with /camera/image_raw while /camera/image_rect_color has a subscriber (rectify.cpp#L96-L111).
+    source:
+      - https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L236-L253
+      - https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L96-L111
   - {name: /camera/image_raw/compressed, type: sensor_msgs/CompressedImage, direction: out, nodes: [/camera], rate: 30, rate_basis: source, optional: true, frame_id: camera, notes: "image_transport compressed plugin; exists only if image_transport_plugins is installed on the robot image (not declared by the vendor). Carries the raw image header (https://github.com/ros-perception/image_transport_plugins/blob/7825def310eaab518da912bc491266e76eda8742/compressed_image_transport/src/compressed_publisher.cpp#L83, the Noetic release 1.15.0)", source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L89"}
   - {name: /camera/image_raw/compressedDepth, type: sensor_msgs/CompressedImage, direction: out, nodes: [/camera], rate: non_periodic, optional: true, frame_id: camera, notes: "image_transport plugin, only if installed; it would carry the raw image header (https://github.com/ros-perception/image_transport_plugins/blob/7825def310eaab518da912bc491266e76eda8742/compressed_depth_image_transport/src/codec.cpp#L215) but encodes only depth encodings, so it publishes nothing for this rgb8 stream", source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L89"}
-  - {name: /camera/image_raw/theora, type: theora_image_transport/Packet, direction: out, nodes: [/camera], rate: non_periodic, optional: true, notes: "image_transport plugin, only if installed", source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L89"}
+  - {name: /camera/image_raw/theora, type: theora_image_transport/Packet, direction: out, nodes: [/camera], rate: non_periodic, optional: true, frame_id: camera, notes: "image_transport plugin, only if installed. Packet carries a header, the original image's (https://github.com/ros-perception/image_transport_plugins/blob/7825def310eaab518da912bc491266e76eda8742/theora_image_transport/msg/Packet.msg#L4): the publisher copies the raw image header into every packet, stream headers and video data alike (https://github.com/ros-perception/image_transport_plugins/blob/7825def310eaab518da912bc491266e76eda8742/theora_image_transport/src/theora_publisher.cpp#L234, #L281, #L287-L290), so frame_id is the camera's", source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L89"}
   - name: /camera/image_rect_color
     type: sensor_msgs/Image
     direction: out
-    nodes: [/camera/rectify_color]
+    nodes: [/camera/manager]
     rate: 30
     rate_basis: source
     rate_note: >-
@@ -349,9 +1025,12 @@ topics:
       input frame; publishes nothing while camera_info is uncalibrated (K[0] == 0) and passes the
       image through unchanged when D is all zero (rectify.cpp#L115-L141).
     frame_id: camera
+    notes: >-
+      Published by the image_proc/rectify nodelet, which runs in /camera/manager's process and
+      so registers under that node.
     source: https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L99
-  - {name: /camera/rectify_color/parameter_descriptions, type: dynamic_reconfigure/ConfigDescription, direction: out, nodes: [/camera/rectify_color], rate: non_periodic, latched: true, source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
-  - {name: /camera/rectify_color/parameter_updates, type: dynamic_reconfigure/Config, direction: out, nodes: [/camera/rectify_color], rate: non_periodic, latched: true, source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
+  - {name: /camera/rectify_color/parameter_descriptions, type: dynamic_reconfigure/ConfigDescription, direction: out, nodes: [/camera/manager], rate: non_periodic, latched: true, notes: "the rectify nodelet's, in the manager's process", source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
+  - {name: /camera/rectify_color/parameter_updates, type: dynamic_reconfigure/Config, direction: out, nodes: [/camera/manager], rate: non_periodic, latched: true, notes: "the rectify nodelet's, in the manager's process", source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
 
   # ---------------- joystick ----------------
   - name: /joy
@@ -361,11 +1040,63 @@ topics:
     rate: 20
     rate_basis: source
     rate_note: autorepeat_rate 20 Hz re-publishes the state while no event arrives (joy_node.cpp#L648-L653); only while a joystick is open at /dev/input/js0.
+    frame_id: /dev/input/js0
     internal_subscribers: [/joystick_control]
-    notes: joystick_control maps left stick to walk x +-0.013 m / y +-0.015 m, right stick x to turn +-8 deg, releases to GaitManager.stop() (joystick_control.py#L42-L79).
-    source: https://github.com/ros-drivers/joystick_drivers/blob/1.15.1/joy/src/joy_node.cpp#L307
-  - {name: /joy/set_feedback, type: sensor_msgs/JoyFeedbackArray, direction: in, nodes: [/joystick], rate: non_periodic, source: "https://github.com/ros-drivers/joystick_drivers/blob/1.15.1/joy/src/joy_node.cpp#L308"}
-  - {name: /diagnostics, type: diagnostic_msgs/DiagnosticArray, direction: out, nodes: [/joystick], rate: 1, rate_basis: source, rate_note: "diagnostic_updater default period 1 s", source: "https://github.com/ros-drivers/joystick_drivers/blob/1.15.1/joy/src/joy_node.cpp#L302"}
+    notes: header.frame_id is the opened device path, ~dev /dev/input/js0 (joy_node.cpp#L309, #L628). joystick_control maps left stick to walk x +-0.013 m / y +-0.015 m, right stick x to turn +-8 deg, releases to GaitManager.stop() (joystick_control.py#L42-L79).
+    source: https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L307
+  - name: /joy/set_feedback
+    type: sensor_msgs/JoyFeedbackArray
+    direction: in
+    nodes: [/joystick]
+    rate: non_periodic
+    notes: >-
+      Gamepad rumble: drives the gamepad's two rumble motors through Linux force feedback on ~dev_ff,
+      /dev/input/event0 by default (the launch sets none, joy_node.cpp#L310). The node acts only once that
+      device is open (ff_fd_ != -1, #L268-L271); whether the robot's USB gamepad has rumble motors and is
+      event0 is in no pinned source.
+    source:
+      - https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L308
+      - https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L266-L297
+    command:
+      fields:
+        - field: array[].type
+          unit: JoyFeedback type (0 LED, 1 rumble, 2 buzzer)
+          min: null
+          max: null
+          source: https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L277
+          notes: uint8; only TYPE_RUMBLE (1) entries act, the others are ignored
+        - field: array[].id
+          unit: rumble motor (0 the strong, low-frequency one; any other the weak, high-frequency one)
+          min: null
+          max: null
+          source: https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L279-L289
+          notes: uint8, not range-checked; every id but 0 sets the weak motor
+        - field: array[].intensity
+          unit: fraction of full rumble magnitude (x 0xFFFF)
+          min: null
+          max: null
+          source: https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L282-L289
+          notes: >-
+            not clamped: float32 times 65535, converted to the effect's uint16 magnitude, so 0-1 spans the
+            motor's range; outside 0-1 the conversion is undefined in C++
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: >-
+          Derived from source, not measured: the node keeps the last rumble magnitudes in its one force-feedback
+          effect (1000 ms long, #L291) and restarts it on every pass of its read loop (#L491-L509), which runs at
+          least every 1 / autorepeat_rate = 0.05 s here (autorepeat_rate 20, joystick_control.launch#L5;
+          joy_node.cpp#L649-L659), so a rumble lasts until a message sets that motor's intensity to 0; nothing
+          times it out.
+        date: '2026-10-14'
+        source:
+          - https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L266-L297
+          - https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L491-L509
+          - https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L649-L659
+          - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/joystick_control.launch#L5
+      stop: another /joy/set_feedback with intensity 0 for each rumble motor (ids 0 and 1)
+  - {name: /diagnostics, type: diagnostic_msgs/DiagnosticArray, direction: out, nodes: [/joystick], rate: 1, rate_basis: source, rate_note: "diagnostic_updater default period 1 s", frame_id: "", notes: "header.frame_id is left empty: diagnostic_updater sets only the stamp (diagnostic_updater.h#L547-L550)", source: ["https://github.com/ros-drivers/joystick_drivers/blob/dc64b4388209132cc68d99958a897a6a5c4d2310/joy/src/joy_node.cpp#L302", "https://github.com/ros/diagnostics/blob/43557d53cd1073d01affc1ad5dd10a3eb9cd8782/diagnostic_updater/include/diagnostic_updater/diagnostic_updater.h#L539-L551"]}
 
   # ---------------- onboard sensor node ----------------
   - name: /sensor/button/get_button_state
@@ -375,44 +1106,201 @@ topics:
     rate: 50
     rate_basis: source
     rate_note: rospy.Rate(~freq default 50) loop; publishes every cycle while enabled (enabled at start). Each cycle also shells out to `cat` an LED file, which may slow the loop on hardware.
-    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/scripts/sensor_node.py#L24-L39
+    notes: /app enables it (/sensor/button/enable true) and subscribes at start, for its button modes (app_node.py#L176-L180).
+    internal_subscribers: [/app]
+    source:
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/scripts/sensor_node.py#L24-L39
+      - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L176-L180
   - {name: /sensor/led/set_led_state, type: std_msgs/Bool, direction: in, nodes: [/sensor], rate: non_periodic, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/scripts/sensor_node.py#L23"}
 
   # ---------------- app and vision nodes (start.launch) ----------------
   - {name: /color_detection/update_detect, type: ainex_interfaces/ColorsDetect, direction: in, nodes: [/color_detection], rate: non_periodic, internal_publishers: [/app], source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L51"}
-  - {name: /color_detection/image_result, type: sensor_msgs/Image, direction: out, nodes: [/color_detection], rate: non_periodic, frame_id: color_detection, notes: "only after /color_detection/enter (then one per camera frame). rgb8; header.frame_id is the node's name string, stamp the publish time (common.cv2_image2ros(frame, self.name), color_detection_node.py#L156, #L179; https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/src/ainex_sdk/common.py#L26-L35)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L46"}
-  - {name: /object/pixel_coords, type: ainex_interfaces/ObjectsInfo, direction: out, nodes: [/color_detection, /face_detect], rate: non_periodic, notes: "only while detection is started", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L49"}
-  - {name: /face_detect/image_result, type: sensor_msgs/Image, direction: out, nodes: [/face_detect], rate: non_periodic, frame_id: face_detect, notes: "only after /face_detect/enter. rgb8; header.frame_id is the node's name string (common.cv2_image2ros(frame, self.name), face_detect_node.py#L146, #L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L45"}
+  - {name: /color_detection/image_result, type: sensor_msgs/Image, direction: out, nodes: [/color_detection], rate: non_periodic, frame_id: color_detection, notes: "only after /color_detection/enter (then one per camera frame). /app subscribes when it enters control, visual_patrol, color_detect, color_track or kick_ball, whose transitions prepare with prepare_color_detect_image (app_node.py#L52-L57, #L60-L61, #L357-L359), not at start. rgb8; header.frame_id is the node's name string, stamp the publish time (common.cv2_image2ros(frame, self.name), color_detection_node.py#L156, #L179; https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/src/ainex_sdk/common.py#L26-L35)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L46"}
+  - {name: /object/pixel_coords, type: ainex_interfaces/ObjectsInfo, direction: out, nodes: [/color_detection, /face_detect], rate: non_periodic, notes: "only while detection is started. /app subscribes at start (app_node.py#L183)", internal_subscribers: [/app], source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L49", "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L183"]}
+  - {name: /face_detect/image_result, type: sensor_msgs/Image, direction: out, nodes: [/face_detect], rate: non_periodic, frame_id: face_detect, notes: "only after /face_detect/enter. /app subscribes in its face mode (prepare_face_detect_image, app_node.py#L367-L368), not at start. rgb8; header.frame_id is the node's name string (common.cv2_image2ros(frame, self.name), face_detect_node.py#L146, #L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L45"}
   - {name: /app/image_result, type: sensor_msgs/Image, direction: out, nodes: [/app], rate: non_periodic, frame_id: "", notes: "only in app modes that forward detection images. rgb8; header.frame_id empty (cv2_image2ros with its default frame_id, app_node.py#L568, #L573, #L848)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L185"}
 
 services:
   - {name: /walking/command, type: ainex_interfaces/SetWalkingCommand, node: /ainex_controller, notes: "command start|stop|enable|disable act only while control is enabled; enable_control|disable_control toggle it; stop/disable block until the step cycle has ended; always returns result true (#L349-L373)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L159"}
-  - {name: /walking/init_pose, type: std_srvs/Empty, node: /ainex_controller, notes: "stop, then move arms/grippers to init pose over 0.5 s (legs follow the gait engine)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L158"}
+  - name: /walking/init_pose
+    type: std_srvs/Empty
+    node: /ainex_controller
+    notes: stops walking (waits for it), then moves servos 15-22 (shoulder roll, elbows, grippers) to init_pose over 0.5 s;
+      shoulder pitch, legs and head are not moved. With the 14 gait joints (legs and shoulder pitches, servos 1-14) more
+      than 0.24 rad (summed) from the pose it rebuilds the gait engine from walking_param.yaml (dropping set_param values);
+      it re-enables gait control (ainex_controller.py#L248-L318)
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L158
+    command:
+      fields: []
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: one-shot 0.5 s move; nothing to time out'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L248-L256
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L262-L318
+      stop: none (one-shot; the call returns after the 0.5 s move). It itself stops walking first.
+      notes: 'Calls walking_module.stop() and blocks until the gait has stopped (#L249-L251), disables the gait, then move_to_init_pose():
+        reads servos 1-14 (#L265); if the 14 gait joints (legs and shoulder pitches, the servos it read) are more than
+        0.24 rad (summed) from init_pose (#L297-L301) it rebuilds the gait engine from walking_param.yaml, DISCARDING any parameters set by /walking/set_param or /app/set_walking_param (#L297-L308);
+        sends init_pose to the joints that are neither gait joints nor head, i.e. servos 15-22 (sho_roll, el_pitch, el_yaw,
+        grippers), duration 500 ms, sleeps 0.5 s (#L309-L317); then sets init_pose_finish true (#L318), which re-enables gait
+        control even after /walking/command disable_control. Shoulder pitch (13/14) and legs are gait-engine joints (joint_index
+        #L26-L39); the head is not moved. Edge: if control was disabled while walking, the run loop no longer updates self.stop
+        (#L245-L246) and the call blocks. Internal caller: /app (init_action, app_node.py#L208-L211).'
   - {name: /walking/get_param, type: ainex_interfaces/GetWalkingParam, node: /ainex_controller, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L163"}
   - {name: /walking/is_walking, type: ainex_interfaces/GetWalkingState, node: /ainex_controller, notes: "state = not stopped (same name as the Bool topic)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L164"}
   - {name: /ros_robot_controller/bus_servo/get_position, type: ros_robot_controller/GetBusServosPosition, node: /ros_robot_controller, notes: "servo positions in pulses 0-1000; the only servo position feedback of the boot", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L48"}
   - {name: /ros_robot_controller/bus_servo/get_state, type: ros_robot_controller/GetBusServoState, node: /ros_robot_controller, notes: "A request with get_voltage or get_torque_state fails on the robot. The handler calls board.bus_servo_read_voltage and board.bus_servo_read_torque (ros_robot_controller_node.py#L194-L196, #L214-L216), which the pinned SDK does not define: it has bus_servo_read_vin and bus_servo_read_torque_state (https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L477, #L492). The AttributeError aborts the handler, so rospy answers the call with a service error; requests without those two flags (id, position, offset, temperature, limits) succeed", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L50"}
-  - {name: /ros_robot_controller/pwm_servo/get_state, type: ros_robot_controller/GetPWMServoState, node: /ros_robot_controller, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L52"}
+  - name: /ros_robot_controller/pwm_servo/get_state
+    type: ros_robot_controller/GetPWMServoState
+    node: /ros_robot_controller
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/scripts/ros_robot_controller_node.py#L52
+    notes: 'fails with NameError for a non-empty cmd: PWMServoState is not imported (ros_robot_controller_node.py#L15, #L109)'
   - {name: /sensor/button/enable, type: std_srvs/SetBool, node: /sensor, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_sdk/scripts/sensor_node.py#L22"}
   - {name: /camera/start_capture, type: std_srvs/Empty, node: /camera, source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L124"}
   - {name: /camera/stop_capture, type: std_srvs/Empty, node: /camera, source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L125"}
   - {name: /camera/set_camera_info, type: sensor_msgs/SetCameraInfo, node: /camera, notes: "camera_info_manager on the node's private namespace", source: "https://github.com/ros-drivers/usb_cam/blob/addab4a65fdf65c460fec2cc3eee8fab94699370/nodes/usb_cam_node.cpp#L121"}
-  - {name: /camera/manager/list, type: nodelet/NodeletList, node: /camera/manager, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8"}
-  - {name: /camera/manager/load_nodelet, type: nodelet/NodeletLoad, node: /camera/manager, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8"}
-  - {name: /camera/manager/unload_nodelet, type: nodelet/NodeletUnload, node: /camera/manager, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8"}
-  - {name: /camera/rectify_color/set_parameters, type: dynamic_reconfigure/Reconfigure, node: /camera/rectify_color, source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
+  - {name: /camera/manager/list, type: nodelet/NodeletList, node: /camera/manager, source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/loader.cpp#L81-L83"]}
+  - {name: /camera/manager/load_nodelet, type: nodelet/NodeletLoad, node: /camera/manager, source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/loader.cpp#L81-L83"]}
+  - {name: /camera/manager/unload_nodelet, type: nodelet/NodeletUnload, node: /camera/manager, source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/image_calib.launch#L8", "https://github.com/ros/nodelet_core/blob/ed2a4e13298e45fc6b8b60fbd3d06c4e65f6d434/nodelet/src/loader.cpp#L81-L83"]}
+  - {name: /camera/rectify_color/set_parameters, type: dynamic_reconfigure/Reconfigure, node: /camera/manager, notes: "the rectify nodelet's, in the manager's process", source: "https://github.com/ros-perception/image_pipeline/blob/69488e6e455d97c2deaf924234aa5f87b83cfda8/image_proc/src/nodelets/rectify.cpp#L91"}
   - {name: /color_detection/enter, type: std_srvs/Empty, node: /color_detection, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L53"}
   - {name: /color_detection/exit, type: std_srvs/Empty, node: /color_detection, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L54"}
   - {name: /color_detection/start, type: std_srvs/Empty, node: /color_detection, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L55"}
   - {name: /color_detection/stop, type: std_srvs/Empty, node: /color_detection, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L56"}
   - {name: /color_detection/update_lab, type: std_srvs/Empty, node: /color_detection, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_detection/color_detection_node.py#L57"}
-  - {name: /face_detect/enter, type: std_srvs/Empty, node: /face_detect, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L50"}
-  - {name: /face_detect/exit, type: std_srvs/Empty, node: /face_detect, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L51"}
-  - {name: /face_detect/start, type: std_srvs/Empty, node: /face_detect, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L52"}
-  - {name: /face_detect/stop, type: std_srvs/Empty, node: /face_detect, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L53"}
-  - {name: /app/enter, type: ainex_interfaces/SetInt, node: /app, notes: "app mode select", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L188"}
-  - {name: /app/set_running, type: std_srvs/SetBool, node: /app, notes: "false stops the gait (GaitManager.stop)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L189"}
-  - {name: /app/set_target_color, type: ainex_interfaces/SetPoint, node: /app, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L190"}
+  - {name: /face_detect/enter, type: std_srvs/Empty, node: /face_detect, notes: "face_detect_node.py's run loop holds the node's lock while it waits up to 1 s for a frame and while it sleeps (#L112-L114, #L140-L145, #L154), and enter, exit, start and stop each take that lock (#L72, #L82, #L94, #L103), so a call waits until the loop happens to release it; how long on the robot is not established (on the simulated wire, with the vendor node unchanged, 16 calls waited 0.2 s to 102 s). /app calls these services synchronously (app_node.py#L255, #L372, #L442, #L453), so /app/enter and /app/set_running wait as long. With no frame within 1 s of enter, queue.Empty, which run() does not catch, ends the node's run loop and its main thread (#L114, #L165-L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L50"}
+  - {name: /face_detect/exit, type: std_srvs/Empty, node: /face_detect, notes: "face_detect_node.py's run loop holds the node's lock while it waits up to 1 s for a frame and while it sleeps (#L112-L114, #L140-L145, #L154), and enter, exit, start and stop each take that lock (#L72, #L82, #L94, #L103), so a call waits until the loop happens to release it; how long on the robot is not established (on the simulated wire, with the vendor node unchanged, 16 calls waited 0.2 s to 102 s). /app calls these services synchronously (app_node.py#L255, #L372, #L442, #L453), so /app/enter and /app/set_running wait as long. With no frame within 1 s of enter, queue.Empty, which run() does not catch, ends the node's run loop and its main thread (#L114, #L165-L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L51"}
+  - {name: /face_detect/start, type: std_srvs/Empty, node: /face_detect, notes: "face_detect_node.py's run loop holds the node's lock while it waits up to 1 s for a frame and while it sleeps (#L112-L114, #L140-L145, #L154), and enter, exit, start and stop each take that lock (#L72, #L82, #L94, #L103), so a call waits until the loop happens to release it; how long on the robot is not established (on the simulated wire, with the vendor node unchanged, 16 calls waited 0.2 s to 102 s). /app calls these services synchronously (app_node.py#L255, #L372, #L442, #L453), so /app/enter and /app/set_running wait as long. With no frame within 1 s of enter, queue.Empty, which run() does not catch, ends the node's run loop and its main thread (#L114, #L165-L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L52"}
+  - {name: /face_detect/stop, type: std_srvs/Empty, node: /face_detect, notes: "face_detect_node.py's run loop holds the node's lock while it waits up to 1 s for a frame and while it sleeps (#L112-L114, #L140-L145, #L154), and enter, exit, start and stop each take that lock (#L72, #L82, #L94, #L103), so a call waits until the loop happens to release it; how long on the robot is not established (on the simulated wire, with the vendor node unchanged, 16 calls waited 0.2 s to 102 s). /app calls these services synchronously (app_node.py#L255, #L372, #L442, #L453), so /app/enter and /app/set_running wait as long. With no frame within 1 s of enter, queue.Empty, which run() does not catch, ends the node's run loop and its main thread (#L114, #L165-L166)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L53"}
+  - name: /app/enter
+    type: ainex_interfaces/SetInt
+    node: /app
+    notes: app mode select (0 idle .. 7 fall_rise); a mode 1-7 calls /walking/init_pose and moves the head to the mode's pose
+      (app_node.py#L208-L211)
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L188
+    command:
+      fields:
+      - field: data
+        unit: app mode (int64)
+        min: 0
+        max: 7
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_interfaces/srv/SetInt.srv#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L389-L407
+        notes: 0 idle, 1 control, 2 kick_ball, 3 color_detect, 4 visual_patrol, 5 color_track, 6 face_detect, 7 fall_rise;
+          any other value is accepted, does nothing and answers success true
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: no command timeout; /app/heartbeat expiry only logs (app_node.py#L193,
+          #L213-L214; common.py#L64-L84). The one timer is fall_rise''s 6 s mode timeout, which re-enters ''control'' (and
+          so moves again: init pose + head), it does not stop anything'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L193
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L213-L214
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/src/ainex_app/common.py#L64-L84
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L167
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L805-L810
+      stop: '/app/enter 0 (idle; leaving visual_patrol/color_detect/color_track/face_detect/kick_ball calls GaitManager.stop,
+        #L227-L272) or /app/set_running false. The moves enter itself makes are one-shots (init pose 0.5 s, head 200 ms).'
+      notes: 'Commands actuation: modes 1-7 run their ''before'' callback, init_action(): /walking/init_pose (stop + arms
+        to init pose, above) then head servos 23/24 to the mode''s pulses over 200 ms (app_node.py#L208-L211, #L306-L332):
+        control 500/500, kick_ball 500/300, color_detect 500/550, visual_patrol 500/260, color_track 500/500, face_detect
+        500/630, fall_rise 500/500 (#L89-L95). 7 (fall_rise) also waits for the gait to stop and sends /walking/command disable_control
+        (#L333-L339), then the run loop, regardless of set_running (#L876-L877), plays lie_to_stand or recline_to_stand directly
+        through MotionManager when /imu shows a fall (>50 samples, #L576-L596, #L812-L826) and returns to ''control'' after
+        6 s either way (#L806-L810). The other modes move autonomously only after /app/set_running true.'
+  - name: /app/set_running
+    type: std_srvs/SetBool
+    node: /app
+    notes: 'true starts the current mode''s own motion (head tracking, walking, kicks, greeting); false stops the gait (GaitManager.stop)
+      (app_node.py#L432-L454, #L831-L880)'
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L189
+    command:
+      fields:
+      - field: data
+        unit: bool
+        min: null
+        max: null
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L432-L454
+        notes: true starts the current mode, false stops it; true in 'idle' answers success false and does nothing
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: a running mode runs until set_running false or a mode change; the run
+          loop has no command timeout (#L831-L880) and the heartbeat expiry only logs (#L213-L214)'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L831-L880
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L213-L214
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/src/ainex_app/common.py#L80-L84
+      stop: '/app/set_running false: is_running false and GaitManager.stop() (/walking/command stop, blocking; ignored while
+        gait control is disabled), plus /color_detection/stop or /face_detect/stop (#L435-L442). It does not abort an action
+        group already playing in the run loop (greet, left_shot/right_shot), nor an in-flight head move.'
+      notes: 'true (not idle): init_action() for the mode (/walking/init_pose + head to the mode pose, #L447) and is_running
+        true (#L448); color_detect also starts detection with red/green/blue (#L449-L451), face_detect starts /face_detect
+        (#L452-L453). The run loop (every 0.03 s, #L831-L880) then moves the robot on its own: kick_ball (needs a picked target
+        colour or button start) head PID tracking (20 ms moves, pan 125-875 / tilt 265-500 pulses, #L707-L716, #L130-L133),
+        ball search turning gait_manager.move(2, 0, 0, 5) (#L734-L747), approach walking and left_shot/right_shot (#L720-L732);
+        color_detect head shake/nod on a detection (#L681-L704); visual_patrol (needs target colour or button) line-following
+        walk (visual_patrol.py#L53-L72); color_track (needs target colour) head PID (pan 125-875, tilt 315-625, #L771-L779);
+        face_detect head sweep in 5-pulse steps every 50 ms between about 195 and 805 even with no face, and the greet action
+        when a face is centred (#L781-L803); control: one init_action, nothing else (#L838-L839). In state color_picker, true
+        raises KeyError (head_init_pose has no ''color_picker'', #L89-L95, #L447) and the call fails.'
+  - name: /app/set_target_color
+    type: ainex_interfaces/SetPoint
+    node: /app
+    source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L190
+    command:
+      fields:
+      - field: data.x
+        unit: fraction of image width
+        min: null
+        max: 1.0
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_interfaces/srv/SetPoint.srv#L1
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L409-L419
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/src/ainex_app/common.py#L25-L35
+        notes: x*w is clamped above to the last pixel and 0 is bumped to 1; there is no lower clamp (a negative value other
+          than the (-1, -1) pair indexes from the image end). (x, y) = (-1, -1) clears the picker
+      - field: data.y
+        unit: fraction of image height
+        min: null
+        max: 1.0
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/src/ainex_app/common.py#L25-L35
+        notes: as x
+      - field: data.z
+        unit: '-'
+        min: null
+        max: null
+        source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L412
+        notes: unused
+      watchdog:
+        present: false
+        interval_s: null
+        basis: source
+        method: 'Derived from source, not measured: no timeout; see /app/set_running'
+        date: '2026-10-13'
+        source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L409-L419
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L840-L848
+      stop: /app/set_running false or /app/enter 0, as for the mode it re-enables
+      notes: 'Does not start motion by itself, but conditionally: a point other than (-1, -1) triggers the color_picker transition,
+        whose on_exit of the current mode STOPS the gait (GaitManager.stop in visual_patrol/color_detect/color_track/face_detect/kick_ball,
+        #L226-L274) and re-enters /color_detection. Once the colour is picked (5 frames, #L417, common.py#L57-L60) the run
+        loop sets the state straight back to the previous mode, bypassing its on_enter, and sends the colour (#L840-L846);
+        is_running is left as it was, so if that mode had been started with set_running true, kick_ball / visual_patrol /
+        color_track, which only move once target_color is set (#L864-L872), now start or resume walking and head tracking
+        without a further command. If no /color_detection/image_result subscription exists (it is made only by the
+        prepare step of control, visual_patrol, color_detect, color_track and kick_ball, #L52-L57, #L60-L61, #L357-L359),
+        the run loop blocks in image_queue.get (#L841) and no app motion runs.'
   - {name: /app/get_target_color, type: std_srvs/Trigger, node: /app, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L191"}
   - {name: /app/set_threshold, type: ainex_interfaces/SetFloat, node: /app, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L192"}
   - {name: /app/heartbeat, type: std_srvs/SetBool, node: /app, notes: "5 s timeout that only logs (app_node.py#L213-L214); no motion side effect", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/src/ainex_app/common.py#L64-L83"}
@@ -422,14 +1310,13 @@ actions: []
 parameters:
   # /ainex_controller (rosparam files loaded into its private namespace; leaf names are the flattened keys)
   - name: /ainex_controller/init_pose
-    value: {l_ank_pitch: 0.625, l_ank_roll: 0.016, l_hip_pitch: -0.828, l_hip_roll: 0.016, l_hip_yaw: 0.0, l_knee: 1.192, l_sho_pitch: 0.0, l_sho_roll: -1.45, l_el_pitch: 0.0, l_el_yaw: 0.0, l_gripper: 0.0, r_ank_pitch: -0.625, r_ank_roll: -0.016, r_hip_pitch: 0.828, r_hip_roll: -0.016, r_hip_yaw: 0.0, r_knee: -1.192, r_sho_pitch: 0.0, r_sho_roll: 1.45, r_el_pitch: 0.0, r_el_yaw: 0.0, r_gripper: 0.0, head_pan: 0.0, head_tilt: 0.0}
+    value: {l_ank_pitch: 0.625, l_ank_roll: 0.016, l_hip_pitch: -0.828, l_hip_roll: 0.016, l_hip_yaw: 0.0, l_knee: 1.192, l_sho_pitch: 0.0, l_sho_roll: 1.293, l_el_pitch: -0.1, l_el_yaw: -1.926, l_gripper: 0.0, r_ank_pitch: -0.625, r_ank_roll: -0.016, r_hip_pitch: 0.828, r_hip_roll: -0.016, r_hip_yaw: 0.0, r_knee: -1.192, r_sho_pitch: 0.0, r_sho_roll: -1.293, r_el_pitch: 0.1, r_el_yaw: 1.926, r_gripper: 0.0, head_pan: 0.0, head_tilt: 0.0}
     notes: >-
-      Legs, head and grippers are the source file's values. The ARM entries are deliberately
-      NOT the source's (l_sho_roll 1.293, l_el_pitch -0.1, l_el_yaw -1.926 and the mirror on
-      the right, which hold the arms raised on this model's joint axes): they instead
-      are relaxed down at the sides like a person at rest (shoulder roll -1.45 left / +1.45
-      right, shoulder pitch, elbow pitch and elbow yaw 0), the same pose as the model's `home`
-      keyframe, so the boot does not lift the arms again.
+      init_pose.yaml as the boot loads it (rad, the controller's joint angles). ainex_controller
+      sends it to the servos over 1 s at start and returns the arms and grippers to it after
+      every action group and on /walking/init_pose. The model's `home` keyframe holds the same
+      pose on the URDF axes, each angle times its model.joint_directions direction (import.md,
+      adaptation 7): the robot stands with its upper arms hanging and its forearms forward.
     source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/init_pose.yaml
   - name: /ainex_controller/controllers
     value:
@@ -500,7 +1387,8 @@ motions:
       name: /walking/set_param
       type: ainex_interfaces/WalkingParam
       sequence: >-
-        Official GaitManager flow (gait_manager.py#L107-L197, docs 5.1): read
+        Official GaitManager flow (gait_manager.py#L107-L197; the docs walk through
+        GaitManager.move, ainex_docs_ch5 5.2.4.3-5.2.4.4): read
         /walking/get_param, publish the modified WalkingParam on /walking/set_param, then call
         /walking/command {command: "start"}. The gait engine keeps walking with those
         parameters until stopped (period_times 0) or for period_times steps.
@@ -515,6 +1403,20 @@ motions:
         - {field: period_time, unit: ms (one gait period), notes: "not clamped; GaitManager levels 300/400/500/600", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L21-L25"}
         - {field: dsp_ratio, unit: "1 (double-support fraction)", min: 0.0, max: 1.0, notes: "The range is GaitManager's (it raises on a value outside it, gait_manager.py#L110-L111); /ainex_controller does not clamp it, set_walking_param_callback passes it to the gait engine as sent (ainex_controller.py#L609)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L40"}
         - {field: period_times, unit: "steps = gait periods (0 = until stopped)", notes: "GaitManager step_num; ainex_controller counts one per completed gait period and stops after period_times of them (step = gait period; uint32, no further limit)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L234-L242"}
+        - {field: init_x_offset, unit: "not stated by any source (offset of the standing pose along X, front-back)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0.0. The docs' gait tool (ainex_docs_ch5, 5.2.4.1) describes it as the initial posture's offset along X and gives no unit; the gait engine that reads it (walking_module.so) is closed", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L597"}
+        - {field: init_y_offset, unit: "not stated by any source (offset of the standing pose along Y, left-right)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml -0.005. The docs' gait tool (5.2.4.1) gives no unit", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L598"}
+        - {field: init_roll_offset, unit: "not stated by any source (roll offset of the standing pose)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0. The docs' gait tool (5.2.4.1) gives no unit", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L604"}
+        - {field: init_pitch_offset, unit: "not stated by any source (pitch offset of the standing pose)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0. The docs' gait tool (5.2.4.1) gives no unit", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L605"}
+        - {field: init_yaw_offset, unit: "not stated by any source (yaw offset of the standing pose)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0. The docs' gait tool (5.2.4.1) gives no unit", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L606"}
+        - {field: hip_pitch_offset, unit: "deg (forward tilt of the hips)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 15. Unit from GaitManager's docstring (gait_manager.py#L57)", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L607", "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L57"]}
+        - {field: step_fb_ratio, unit: "not established (the docs' gait tool: distance along X of both feet, m; the name: a ratio)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0.028. The docs' gait tool (5.2.4.1) calls it a distance in metres, which its name and the closed gait engine do not confirm", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L610"}
+        - {field: z_swap_amplitude, unit: "m (vertical sway of the body)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 0.006. Unit from GaitManager's docstring (gait_manager.py#L58) and the docs' gait tool (5.2.4.1)", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L636", "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L58"]}
+        - {field: pelvis_offset, unit: "deg (side-to-side swing of the hips)", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml 5. Unit from GaitManager's docstring (gait_manager.py#L56); the docs' gait tool (5.2.4.1) says metres, as it does for angle_move_amplitude and arm_swing_gain, whose units the controller's own comments give as deg and rad (ainex_controller.py#L76-L79)", source: ["https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L637", "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L56"]}
+        - {field: move_aim_on, unit: "bool", notes: "not clamped: set_walking_param_callback passes it to the gait engine as sent; walking_param.yaml false. What it switches inside the closed gait engine is in no source", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L638"}
+      notes: >-
+        set_walking_param_callback (ainex_controller.py#L594-L645) applies the twenty fields
+        above and reads none of balance_enable, balance_hip_roll_gain, balance_knee_gain,
+        balance_ankle_roll_gain and balance_ankle_pitch_gain: the balance fields are ignored.
       step_definition: >-
         A walk command's amplitudes are per step, and a step is one gait
         period: GaitManager names x_amplitude / y_amplitude the step length ("步幅", m) and
@@ -594,7 +1496,7 @@ motions:
       name: /head_pan_controller/command
       type: ainex_interfaces/HeadState
       fields:
-        - {field: position, unit: rad, min: -2.094, max: 2.094, notes: "pulse = 500 + position * 1000/240deg, servo 23; servo range 0-1000 pulses (+-120 deg); URDF limit +-2.09", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L320-L322"}
+        - {field: position, unit: rad, min: -2.094, max: 2.094, notes: "pulse = 500 + position * 1000/240deg, servo 23; servo range 0-1000 pulses (+-120 deg); URDF limit +-2.09. Positive turns the head to the robot's left, the URDF head_pan's negative (model.joint_directions)", source:"https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L320-L322"}
         - {field: duration, unit: s, min: 0.0, max: 65.535, notes: "move time; the board SDK sends int(duration*1000) as 16-bit ms (larger values wrap)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L438-L440"}
       example: {position: 0.5, duration: 0.5}
     end_state: The servo reaches `position` after `duration` (interpolated by the servo); nothing is published.
@@ -615,7 +1517,7 @@ motions:
       name: /head_tilt_controller/command
       type: ainex_interfaces/HeadState
       fields:
-        - {field: position, unit: rad, min: -2.094, max: 2.094, notes: "servo 24, same mapping as pan", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L341-L343"}
+        - {field: position, unit: rad, min: -2.094, max: 2.094, notes: "servo 24, same mapping as pan; positive tilts the head up, as the URDF head_tilt (model.joint_directions)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L341-L343"}
         - {field: duration, unit: s, min: 0.0, max: 65.535, notes: "16-bit ms as for pan", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ros_robot_controller/src/ros_robot_controller/ros_robot_controller_sdk.py#L438-L440"}
       example: {position: -0.3, duration: 0.5}
     end_state: The servo reaches `position` after `duration`; nothing is published.
@@ -690,9 +1592,16 @@ sensors:
         basis: estimate
         notes: >-
           The boot loads its calibration from /home/ubuntu/.ros/camera_info/head_camera.yaml,
-          which is on the robot image and in no pinned source. Manufacturer FOV figures
-          conflict: the official docs give 170 deg (docs 1.x "HD camera: FOV 170",
-          640x480), retail listings give "120 deg wide-angle". Estimate: the 170 deg taken as
+          which is on the robot image and in no pinned source. Manufacturer figures
+          conflict: the official docs' camera table (1.2.1.3 "HD Camera") gives FOV 170 deg,
+          640x480, and the official product page (ainex_product) and retail listings give "120
+          deg wide-angle", while the same table's focal
+          length 3.2 mm and pixel size 3.4 um give f = 3.2 mm / 3.4 um = 941 px, a pinhole 37.6
+          deg across the 640 px (46.1 deg diagonal), and the vendor's Gazebo camera has
+          horizontal_fov 1.085595 rad, 62.2 deg (gazebo.xacro#L43). The estimate keeps the 170
+          deg: it is the field of view the docs state for the camera, and it and the retail
+          figure both describe a wide-angle lens, which the focal length and pixel size do not;
+          the Gazebo figure is a simulation setting. Estimate: the 170 deg taken as
           the diagonal of an equidistant fisheye, f = 400 px / (85 deg in rad) = 270 px,
           used as a pinhole with zero distortion (hfov 99.7 deg, vfov 83.3 deg); the
           simulator's CameraInfo publishes exactly this K/P with D zero, consistent with the
@@ -700,7 +1609,9 @@ sensors:
           the image centre in ROS pixel coordinates, where pixel centres are at whole numbers:
           (640 - 1) / 2 = 319.5 and (480 - 1) / 2 = 239.5, which is where MuJoCo's symmetric
           frustum projects the optical axis.
-        source: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/1.ROS%20Robot%20Introductory%20Course.html
+        source:
+          - ainex_docs_ch1
+          - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/gazebo.xacro#L43
       mount:
         parent: head_tilt_link
         xyz: [0.038068384, 0.018573352, 0.016398177]
@@ -751,12 +1662,18 @@ tolerances:
     applies_to: action_group
     tolerance: {absolute: 0.05, unit: rad}
     basis: estimate
-    notes: Loaded leg joints under the robot's weight.
+    notes: >-
+      Loaded leg joints under the robot's weight: the position servos hold the crouch with a
+      steady-state error (0.012 rad at most in the model, import.md figures table); 0.05 rad
+      (about 3 deg) allows for that and the gravity load of the arms.
   - figure: standing height of body_link origin at the init pose
     applies_to: model
     tolerance: {absolute: 0.01, unit: m}
     basis: estimate
-    notes: Model value 0.203 m with soles on the floor; no manufacturer figure.
+    notes: >-
+      Model value 0.203 m with soles on the floor (import.md, adaptation 7); no manufacturer
+      figure. 1 cm allows for the crouch settling under the robot's weight and the soles' contact
+      penetration (the standing check, import.md conversion step 6, lowers body_link 1.0 mm in 3 s).
 
 notes: >-
   Interface names come from the pinned boot only. Endpoints of other vendor launches (e.g.

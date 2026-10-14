@@ -193,3 +193,34 @@ def test_run_sh_commands_and_refusals():
         assert run(SIM / engine / "run.sh", "frobnicate").returncode != 0
         assert run(SIM / engine / "run.sh", "start", "--bogus").returncode != 0
         assert run(SIM / engine / "run.sh", "repair").returncode == 0
+
+
+SIMPORT = SIM / "shared" / "simport.py"
+
+
+@pytest.mark.parametrize("cmd", [[], ["readings"], ["render"]], ids=["main", "readings", "render"])
+def test_simport_help_lists_every_id_with_its_name_and_no_other(cmd):
+    """Workspace spec §2: every robot id argument's `--help` lists the ids it accepts, each
+    with its name."""
+    out = run("python3", SIMPORT, *cmd, "--help")
+    assert out.returncode == 0
+    listed = out.stdout.split("accepted robot ids", 1)[1].splitlines()[1:]
+    assert {line.split()[0] for line in listed if line.strip()} == set(registry.ids())
+    for r in registry.robots():
+        assert r.name in out.stdout
+
+
+@pytest.mark.parametrize("args", [["readings", "robonaut"],
+                                  ["render", "--out", "x.png", "--robot", "robonaut"],
+                                  ["render", "--out", "x.png", "--camera", "robonaut/cam"]],
+                         ids=["readings", "render-robot", "render-camera"])
+def test_simport_refuses_unknown_id_with_the_list_before_connecting(args):
+    """The same list in the refusal of an unknown id, before any connection: on a port
+    nothing listens on the refusal is the id's, not a connection error."""
+    port = 9177
+    assert port_free(port)
+    out = run("python3", SIMPORT, "--sim-port", port, *args)
+    assert out.returncode != 0 and "unknown robot id 'robonaut'" in out.stdout, out.stdout
+    for r in registry.robots():
+        assert r.id in out.stdout and r.name in out.stdout
+    assert "Connection" not in out.stdout and "Traceback" not in out.stdout

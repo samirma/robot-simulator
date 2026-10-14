@@ -190,6 +190,15 @@ class SimLink:
             except OSError:
                 self._closed()
 
+    def power(self, actuator: str, on: bool) -> None:
+        """Unpower (on False) or re-power one actuator: unpowered it applies no force (the
+        simulation's `power`); returns once the simulation has done it."""
+        if not self.lost.is_set():
+            try:
+                self.client.call("power", actuator=actuator, on=bool(on))
+            except OSError:
+                self._closed()
+
     def actuators(self):
         return {a["name"]: a for a in self.describe["actuators"]}
 

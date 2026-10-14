@@ -1,5 +1,5 @@
-"""The page's 3D model follows the robot's URDF (console spec §2.2: "the robot urdf should be used
-as reference"): each profile's `model` rows are the kinematics of the pinned vendor file that its
+"""The page's 3D model follows the robot's URDF (console spec §2.2: "The model is built from the
+robot's URDF."): each profile's `model` rows are the kinematics of the pinned vendor file that its
 `model.source` names -- joint names, types, parent and child links, origins, axes, limits, mimic
 joints, the root link and the inertial origins links are drawn to -- and every movable joint of that
 file is drawn. The vendor side is verbatim excerpts of the pinned files packaged with these tests
@@ -146,7 +146,10 @@ def test_only_fixed_frames_are_left_out_and_the_root_is_the_vendor_root(pid):
 
 def test_every_ainex_urdf_joint_is_commanded_within_its_urdf_limits():
     """All 24 movable joints of the vendor URDF can be edited on the page (each through its servo's
-    control, in the joint's own rad), and no control's limits leave the URDF's."""
+    control, turning by its angle, negated where the joint turns the servo's opposite way: the head
+    pan, the vendor app's left being a negative head_pan on the URDF's -Z axis, both shoulder rolls,
+    and the right shoulder and elbow pitch, test_view_model.py), and no control's limits leave the
+    URDF's."""
     p = load("ainex")
     _, joints, _ = vendor("ainex")
     rows = {r["name"]: r for r in p.raw["model"]["joints"]}
@@ -156,9 +159,12 @@ def test_every_ainex_urdf_joint_is_commanded_within_its_urdf_limits():
         (b,) = rows[n]["command"]
         c = next(c for c in p.controls if c.id == b["control"])
         f = next(f for f in c.fields if f.name == b["field"])
-        assert f.unit == "rad" and "scale" not in b and "offset" not in b, n
+        scale = float(b.get("scale", 1))
+        assert f.unit == "rad" and "offset" not in b and scale in (1.0, -1.0), n
+        assert (scale == -1.0) == (n in {"head_pan", "l_sho_roll", "r_sho_roll", "r_sho_pitch", "r_el_pitch"}), n
         lo, hi = j["limits"]
-        assert lo - TOL <= f.min < f.max <= hi + TOL, (n, f.min, f.max, j["limits"])
+        assert lo - TOL <= min(f.min * scale, f.max * scale) < max(f.min * scale, f.max * scale) <= hi + TOL, \
+            (n, f.min, f.max, j["limits"])
 
 
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)

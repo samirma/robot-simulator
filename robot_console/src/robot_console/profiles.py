@@ -822,7 +822,7 @@ def all_profiles_json() -> dict:
     return {
         "infrastructure": {
             "topics": sorted(d.INFRA_TOPICS), "prefixes": list(d.INFRA_PREFIXES),
-            "node_service_suffixes": list(d._NODE_SERVICE_SUFFIXES),
+            "node_service_suffixes": {k: list(v) for k, v in d.NODE_SERVICE_SUFFIXES.items()},
             "nodes": list(d.INFRA_NODES),
         },
         "profiles": [profile_json(p) for p in load_all()],

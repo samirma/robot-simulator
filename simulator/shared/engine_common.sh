@@ -68,14 +68,13 @@ fetch_robot_meshes() {
   python3 "$tool" || die "robot meshes could not be fetched and verified (see above)"
 }
 
-# The worktop objects' YCB meshes (simulator/shared/worktop_objects.py), which the
-# repository does not commit: fetched from elpis-lab/YCB_Dataset at a pinned commit and
-# verified against simulator/shared/objects/ycb.sha256; a mismatch is refused and leaves
-# no unverified file behind.
-fetch_worktop_objects() {
-  echo ">> fetching and verifying the worktop objects (simulator/shared/objects/ycb.sha256)"
-  python3 "$SHARED_ROOT/tools/fetch_objects.py" \
-    || die "worktop objects could not be fetched and verified (see above)"
+# The six worktop objects' models are the engine's own (simulator/shared/worktop_objects.py
+# MODELS), installed into its generated assets/ with its other objects; the end of setup
+# checks that every one of them is there.
+check_worktop_objects() {
+  echo ">> checking the worktop objects' models (the engine's own)"
+  "$PY" "$SHARED_ROOT/worktop_objects.py" check "$ENGINE_NAME" \
+    || die "the worktop objects' models are not installed (see above)"
 }
 
 ensure_setup() {

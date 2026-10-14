@@ -1,12 +1,12 @@
-"""One body and one wire per robot (spec §2.3): no assembly machinery is
-left in the simulator's code, and a wire attaches to its robot by the spawn token alone."""
+"""One body and one wire per robot (spec §2.3): the simulator's code has no assembly
+machinery, and a wire attaches to its robot by the spawn token alone."""
 
 import re
 
 import common
 from conftest import SHARED
 
-LEFTOVERS = ("RSIM_ROLE", "RSIM_TEST_FAIL_ROLE", "ARM_PREFIX", "mounting_transform",
+FORBIDDEN = ("RSIM_ROLE", "RSIM_TEST_FAIL_ROLE", "ARM_PREFIX", "mounting_transform",
              "registry.wires", "registry.components")
 
 
@@ -15,12 +15,12 @@ def code_files():
                   and "__pycache__" not in p.parts)
 
 
-def test_no_assembly_machinery_is_left():
+def test_no_assembly_machinery():
     found = []
     for path in code_files():
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             code = line.split("#", 1)[0]
-            if any(word in code for word in LEFTOVERS) or re.search(r"composite", code, re.I):
+            if any(word in code for word in FORBIDDEN) or re.search(r"composite", code, re.I):
                 found.append(f"{path.relative_to(SHARED)}:{n}: {line.strip()}")
     assert found == [], "\n".join(found)
 

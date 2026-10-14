@@ -80,7 +80,7 @@ def test_ambiguous_overlapping_candidates_name_them(fake):
 
 
 #: The reBot's required row the subset variant below drops: its Cartesian goal, which no page
-#: control uses (any required row would do; the reBot has no camera to drop).
+#: control uses (any required row would do; the reBot's D405 camera rows are optional).
 SUBSET_DROPPED = "/move_to_pose"
 
 
@@ -134,6 +134,67 @@ def test_unexpected_endpoint_under_owned_names_fails(fake):
     g = graph_of(fake, spec)
     with pytest.raises(SelectionError, match="unexpected topic /walking/secret_mode"):
         select_target(g, p, None)
+
+
+#: Client-library services of a ROS 2 node under the reBot's namespace (a synthetic node there): rcl's parameter
+#: and type description services, with their types.
+ROS2_NODE_SERVICES = [("set_parameters", "rcl_interfaces/srv/SetParameters"),
+                      ("get_parameters", "rcl_interfaces/srv/GetParameters"),
+                      ("describe_parameters", "rcl_interfaces/srv/DescribeParameters"),
+                      ("set_parameters_atomically", "rcl_interfaces/srv/SetParametersAtomically"),
+                      ("get_type_description", "type_description_interfaces/srv/GetTypeDescription")]
+
+
+def test_ros1_dynamic_reconfigure_services_are_vendor_rows(fake):
+    """Workspace spec §1.3 on a ROS 1 wire: a node's client library offers only its logger services, so a
+    `.../set_parameters` there is a dynamic_reconfigure server, checked like any other row (console spec §2.4): the
+    ROSMASTER driver's with another type fails as a wrong type, an unlisted one under the profile's names is
+    unexpected, while the nodes' logger services stay infrastructure. The myAGV's image_transport plugins' servers
+    are its optional rows; another plugin's under /usb_cam/ is unexpected."""
+    p = load("rosmaster_x3_plus")
+    assert select_target(graph_of(fake, wire_spec(p)), p, None).validation.ok
+    g = graph_of(fake, retype(wire_spec(p), "/driver_node/set_parameters", "std_srvs/Empty"))
+    assert g.services["/driver_node/set_parameters"] == "std_srvs/Empty"          # typed: not infrastructure
+    with pytest.raises(SelectionError, match="wrong type on service /driver_node/set_parameters: expected "
+                                             "dynamic_reconfigure/Reconfigure, found std_srvs/Empty"):
+        select_target(g, p, None)
+    spec = wire_spec(p)
+    spec["services"] += [{"name": "/driver_node/foo/set_parameters", "type": "dynamic_reconfigure/Reconfigure"},
+                         {"name": "/driver_node/get_loggers", "type": "roscpp/GetLoggers"},
+                         {"name": "/driver_node/set_logger_level", "type": "roscpp/SetLoggerLevel"}]
+    g = graph_of(fake, spec)
+    assert "/driver_node/get_loggers" not in g.services and "/driver_node/set_logger_level" not in g.services
+    with pytest.raises(SelectionError) as e:
+        select_target(g, p, None)
+    assert "unexpected service /driver_node/foo/set_parameters under the profile's names" in e.value.reason
+    assert "get_loggers" not in e.value.reason and "set_logger_level" not in e.value.reason, e.value.reason
+    m = load("myagv")
+    spec = wire_spec(m, include_optional=True)
+    plugins = {f"/usb_cam/image_raw/{t}/set_parameters" for t in ("compressed", "compressedDepth", "theora")}
+    assert plugins <= {r["name"] for r in spec["services"]}
+    assert all(m.endpoint(n).optional and m.endpoint(n).type == "dynamic_reconfigure/Reconfigure" for n in plugins)
+    assert select_target(graph_of(fake, spec), m, None).validation.ok
+    spec["services"].append({"name": "/usb_cam/image_raw/h264/set_parameters", "type": "dynamic_reconfigure/Reconfigure"})
+    with pytest.raises(SelectionError, match="unexpected service /usb_cam/image_raw/h264/set_parameters"):
+        select_target(graph_of(fake, spec), m, None)
+
+
+def test_ros2_parameter_services_stay_infrastructure(fake):
+    """On a ROS 2 wire every node's rcl offers the parameter and type description services: a node's
+    /<node>/set_parameters under the reBot's namespace is infrastructure (never typed, never unexpected). Each
+    dialect has its own client-library services; before the dialect is known only what both share counts."""
+    from robot_console import dialect as d
+    p = load("rebot_b601_rs")
+    spec = wire_spec(p)
+    spec["services"] += [{"name": f"/rebotarm/some_node/{s}", "type": t} for s, t in ROS2_NODE_SERVICES]
+    g = graph_of(fake, spec)
+    assert not [n for n in g.services if n.startswith("/rebotarm/some_node/")]
+    assert select_target(g, p, None).validation.ok
+    assert d.is_infrastructure("/x/set_parameters", "service", "ros2")
+    assert not d.is_infrastructure("/x/set_parameters", "service", "ros1")
+    assert d.is_infrastructure("/x/get_loggers", "service", "ros1")
+    assert not d.is_infrastructure("/x/get_loggers", "service", "ros2")
+    assert not d.is_infrastructure("/x/set_parameters", "service") and d.is_infrastructure("/rosapi/topics", "service")
 
 
 def test_ros2_actions_identified_by_name(fake):
@@ -203,7 +264,7 @@ def ns_camera_arm(model_feedback=True):
         del raw["model"]["feedback"]
     raw.update(id="ns_camera_arm", name="Synthetic namespaced arm with a ROS 2 camera (tests only)")
     raw["namespace"]["joint_prefix"] = "{ns}/"
-    # the reBot's D405 rows are served (required), so they would be on this arm's wire: its one camera is the test's own
+    # the reBot's D405 rows are dropped: this arm's one camera is the test's own
     raw["topics"] = [t for t in raw["topics"] if not t["name"].startswith("/camera/camera/")]
     raw["topics"].append({"name": "/camera/image_raw", "type": "sensor_msgs/msg/Image", "direction": "out",
                           "rate_hz": 10, "optional": False, "source": "test"})

@@ -2,9 +2,9 @@
 its command line, its reading of the readiness line, the travel its base motions take, the
 motions and scenes a case requires (workspace spec §3), the projection that checks a scene
 picture shows the worktop objects, the AiNex action group's judgement against its record
-(frames, init pose, standing height), the real-time check from the control port's `rtf`
-operation and the harness heuristics the index states. Fakes stand in for the wire, the
-control port and the clock.
+(frames, init pose, joint directions, standing height), the real-time check from the control
+port's `rtf` operation and the harness heuristics the index states. Fakes stand in for the
+wire, the control port and the clock.
 
     uv run --no-project --with pytest --with pyyaml --with numpy --with pillow pytest tests/test_evidence_script.py
 """
@@ -319,6 +319,62 @@ def test_ainex_action_group_fails_off_the_recorded_init_pose(monkeypatch):
         rec["problems"]
 
 
+def record_directions():
+    """The AiNex record's joint directions (model.joint_directions: URDF angle = direction x the
+    controller's angle), read here independently of the script."""
+    import yaml
+    rec = yaml.safe_load(AINEX_RECORD.read_text())
+    return {j: int(r["direction"]) for r in rec["model"]["joint_directions"] for j in r["joints"]}
+
+
+def test_ainex_joint_directions_are_the_records(monkeypatch):
+    """Every joint of the init pose has its recorded direction of +-1; a record that drops a
+    joint or gives another direction fails loudly."""
+    _, _, init = smoke_group()
+    dirs = evidence.ainex_joint_directions()
+    assert dirs == record_directions() and set(init) <= set(dirs)
+    assert set(dirs.values()) == {1, -1}
+    rec = evidence.interface("ainex")
+    rows = rec["model"]["joint_directions"]
+    dropped = [dict(r, joints=[j for j in r["joints"] if j != "head_pan"]) for r in rows]
+    monkeypatch.setattr(evidence, "interface", lambda rid: dict(rec, model=dict(rec["model"], joint_directions=dropped)))
+    with pytest.raises(ValueError, match="no direction for.*head_pan"):
+        evidence.ainex_joint_directions()
+    doubled = [dict(r, direction=2 * r["direction"]) for r in rows]
+    monkeypatch.setattr(evidence, "interface", lambda rid: dict(rec, model=dict(rec["model"], joint_directions=doubled)))
+    with pytest.raises(ValueError, match="not \\+-1"):
+        evidence.ainex_joint_directions()
+
+
+def test_ainex_controller_angles():
+    """direction x reading; a joint without a direction is left out."""
+    assert evidence.ainex_controller_angles({"a": 0.5, "b": -0.2, "x": 1.0}, {"a": -1, "b": 1}) == \
+        {"a": -0.5, "b": -0.2}
+
+
+def test_ainex_action_group_is_judged_in_the_controllers_angles(monkeypatch):
+    """The control port reads URDF joint angles, the frames and the init pose are the
+    controller's angles: a robot that plays the group passes when its readings are turned by the
+    recorded directions, and its raw readings fail on the turned joints the init pose holds away
+    from 0 (the shoulder rolls and r_el_pitch), not on the others."""
+    _, frames, init = smoke_group()
+    dirs = record_directions()
+    clock = FakeTime()
+    monkeypatch.setattr(evidence, "time", clock)
+    played = follow(frames, init, clock, clock.now)                         # the controller's angles
+    read = lambda: {j: dirs[j] * v for j, v in played().items()}            # noqa: E731  URDF angles
+    rec = evidence.ainex_play_and_judge(lambda: evidence.ainex_controller_angles(read(), dirs), frames, init, 0.05)
+    assert rec["problems"] == [] and rec["at_rest"], rec["problems"]
+    clock2 = FakeTime()
+    monkeypatch.setattr(evidence, "time", clock2)
+    played2 = follow(frames, init, clock2, clock2.now)
+    raw = evidence.ainex_play_and_judge(lambda: {j: dirs[j] * v for j, v in played2().items()}, frames, init, 0.05)
+    off = next(p for p in raw["problems"] if "not at the recorded init pose" in p)
+    turned = {j for j, d in dirs.items() if d < 0 and j in init and 2 * abs(init[j]) > 0.05}
+    assert turned >= {"l_sho_roll", "r_sho_roll", "r_el_pitch"} and all(j in off for j in turned), off
+    assert not any(j in off for j in init if dirs[j] > 0), off
+
+
 def test_ainex_action_group_without_held_targets_fails_loudly(monkeypatch):
     monkeypatch.setattr(evidence, "time", FakeTime())
     init = {"head_tilt": 0.0}
@@ -398,3 +454,26 @@ def test_index_lists_the_harness_heuristics(tmp_path):
     for v in (evidence.WALK_FALL_M, evidence.WALK_STILL_M, evidence.REST_SPEED_RADPS,
               evidence.STILL_RAD, evidence.AG_STILL_RAD):
         assert str(v) in judged, v
+
+
+def spec_worktop_objects() -> list:
+    """The bullet list under "The six objects are:" in the simulator specification (§2.3)."""
+    import re
+
+    text = (Path(__file__).resolve().parent.parent / "simulator" / "high_level_spec.md").read_text()
+    names = []
+    for line in text.split("The six objects are:", 1)[1].splitlines()[1:]:
+        m = re.match(r"\s*\*\s+(\w+)\s*$", line)
+        if m:
+            names.append(m.group(1))
+        elif names and line.strip():
+            break
+    return names
+
+
+def test_worktop_objects_are_the_simulator_specifications_six():
+    """Workspace spec §3: a worktop case records its six staged objects -- the six the
+    simulator specification names (§2.3), read from it here, not from the simulator's code."""
+    assert len(spec_worktop_objects()) == 6
+    assert set(evidence.WORKTOP_OBJECTS) == set(spec_worktop_objects())
+    assert len(evidence.WORKTOP_OBJECTS) == 6

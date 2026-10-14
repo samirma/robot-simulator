@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Build one engine's scene the way `kitchen.sh start` does -- `Simulation.load()`, the six
 worktop objects staged with it -- with no physics stepped and no control port, and print
-what the scene-parity check compares with the reference (`scene_views.describe`, the
-objects cleared at start, the spot they are staged at) as JSON; with `--views DIR`, also
-its renders.
+what the scene-parity check compares with the reference (`scene_views.scene`: the scene
+with the six objects left out, and their poses; the objects cleared at start, the spot
+they are staged at) as JSON; with `--views DIR`, also its renders without the objects.
 
     <engine venv python> our_scene.py molmospaces|robocasa --scene <s> [--views DIR]
 
@@ -46,7 +46,7 @@ def main() -> int:
         sim.listener.close()
         sim.load()
         w = sim.world
-        out = scene_views.describe(w.model, w.data)
+        out = scene_views.scene(w.spec, w.model, w.data, args.engine, args.views)
         st = w.scene_staging
         out["cleared"] = list(st.cleared) if st is not None else []
         # the staging spot: the frame's xy, the top face under it, the heading
@@ -56,8 +56,6 @@ def main() -> int:
         # RoboCasa: the fixtures its own fixture placement set on others (spec §2.1)
         arena = w.scene.extra.get("arena")
         out["placed_fixtures"] = sorted(getattr(arena, "fixture_placements", None) or [])
-        if args.views is not None:
-            out["views"] = scene_views.render(w.model, w.data, args.engine, args.views)
     print(json.dumps(out), flush=True)
     sys.stderr.flush()
     os._exit(0)                                        # the render threads hold GL contexts

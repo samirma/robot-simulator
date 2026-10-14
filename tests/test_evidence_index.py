@@ -5,8 +5,8 @@ every engine, and every worktop case records its six staged objects.
     uv run --no-project --with pytest --with pyyaml --with pillow pytest tests/test_evidence_index.py
 
 The expectations are derived here from the robot files and their interface files (which
-cameras and motions are required), independently of the evidence script that wrote the
-index. With no `evidences/` (before `tests/evidence.sh` has run) every case test fails,
+cameras and motions are required) and from the simulator specification (its six worktop
+objects), independently of the evidence script that wrote the index. With no `evidences/` (before `tests/evidence.sh` has run) every case test fails,
 naming the missing file: a missing case is a defect (§3).
 """
 
@@ -245,16 +245,35 @@ def test_passing_case_with_pictures(engine, rid):
         assert f["exit_code"] == 0 and "# exit code: 0" in text, f"{d}: {f['file']}"
 
 
-#: The worktop objects (simulator spec §2.3): staged around every arm on the worktop.
-WORKTOP_OBJECTS = {"apple", "plate", "bowl", "mug", "banana", "lemon"}
+def spec_worktop_objects() -> set:
+    """The worktop objects staged around every arm on the worktop: the bullet list under
+    "The six objects are:" in the simulator specification (§2.3)."""
+    text = (REPO / "simulator" / "high_level_spec.md").read_text()
+    names = []
+    for line in text.split("The six objects are:", 1)[1].splitlines()[1:]:
+        m = re.match(r"\s*\*\s+(\w+)\s*$", line)
+        if m:
+            names.append(m.group(1))
+        elif names and line.strip():
+            break
+    return set(names)
+
+
+WORKTOP_OBJECTS = spec_worktop_objects()
+
+
+def test_the_worktop_objects_are_the_specifications_six():
+    assert len(WORKTOP_OBJECTS) == 6, WORKTOP_OBJECTS
 
 
 @pytest.mark.parametrize("engine", list(ENGINES))
 @pytest.mark.parametrize("rid", [r for r, v in ROBOTS.items() if v["kind"] == "arm"])
 def test_worktop_cases_record_their_staged_objects(engine, rid):
     """Workspace spec §3: a worktop case records the six objects staged around the arm,
-    each with its staged pose, and which scene objects were cleared for them; its scene
-    picture shows them."""
+    each with its staged pose, and which scene objects were cleared for them -- those the
+    scene cleared for them at start (the control port's `scene` answer) and those cleared
+    for this arm, every one named by the `robots` answer (simulator spec §2.3) and held
+    under the scene; its scene picture shows them, and the index names both lists."""
     d = f"{engine}/{rid}"
     case = case_record(d)
     spawned = case.get("spawned") or {}
@@ -271,6 +290,14 @@ def test_worktop_cases_record_their_staged_objects(engine, rid):
         dxy = math.hypot(o["pos"][0] - spawned["xyz"][0], o["pos"][1] - spawned["xyz"][1])
         assert dxy < 0.55, f"{d}: {name} {dxy:.3f} m from the arm"
     assert isinstance(spawned.get("cleared"), list)
+    at_start, for_arm = spawned.get("cleared_at_start"), spawned.get("cleared_for_arm")
+    assert isinstance(at_start, list) and isinstance(for_arm, list), f"{d}: {spawned}"
+    assert not set(at_start) & set(for_arm), f"{d}: {at_start} {for_arm}"
+    # what stays cleared for the six objects is named by the arm's `robots` row, whether it
+    # stands where the scene staged them or took them with it
+    assert set(spawned["cleared"]) == set(at_start) | set(for_arm), f"{d}: {spawned}"
+    assert spawned.get("cleared_named_by_robots") is True
+    assert spawned.get("cleared_held_under_scene") is True
     assert case["checks"].get("worktop_objects") is True
     # the scene picture shows them
     assert case["checks"].get("worktop_objects_in_picture") is True, \
@@ -279,5 +306,13 @@ def test_worktop_cases_record_their_staged_objects(engine, rid):
     text = index_text()
     section = text.split(f"### {engine} / {rid} ")[1].split("\n### ")[0]
     assert "Worktop objects staged: " in section
+    line = section.split("Worktop objects staged: ")[1].splitlines()[0]
     for name in WORKTOP_OBJECTS:
-        assert name in section.split("Worktop objects staged: ")[1].splitlines()[0], name
+        assert name in line.split(";")[0], name
+    start_part = line.split("cleared at start for the six objects: ")[1].split(";")[0]
+    arm_part = line.split("; cleared for this arm: ")[1]
+    for names, part in ((at_start, start_part), (for_arm, arm_part)):
+        if names:
+            assert all(f"`{n}`" in part for n in names), (names, part)
+        else:
+            assert part.strip() == "none", part

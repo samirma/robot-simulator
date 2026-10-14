@@ -55,10 +55,10 @@ def astra(monkeypatch):
     module("sensor_msgs")
     module("sensor_msgs.msg", PointField=PointField, CameraInfo=CameraInfo)
     module("std_srvs")
-    module("std_srvs.srv", SetBoolResponse=lambda **kw: Msg(**kw))
+    module("std_srvs.srv", SetBoolResponse=Msg, EmptyResponse=Msg)
     module("orbbec_camera")
-    module("orbbec_camera.srv", GetCameraInfoResponse=lambda **kw: Msg(**kw),
-           GetCameraParamsResponse=lambda **kw: Msg(**kw))
+    module("orbbec_camera.srv", GetCameraInfoResponse=Msg, GetCameraParamsResponse=Msg,
+           GetBoolResponse=Msg, GetInt32Response=Msg, SetInt32Response=Msg)
     module("rospy", ServiceException=ServiceException)
     monkeypatch.setenv("RSIM_ROBOT", "rosmaster_x3_plus")
 
@@ -160,7 +160,28 @@ def test_camera_info_services_answer_the_published_intrinsics(astra):
     assert p.l_intr_p == [i["fx"], i["fy"], i["cx"], i["cy"]]
     assert p.r_intr_p == [c["fx"], c["fy"], c["cx"], c["cy"]]
     assert p.r2l_r == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] and p.r2l_t == [0.0] * 3
-    assert cam.on_service("/camera/get_color_exposure", Msg()) is None   # default answer
+
+
+def test_ir_is_the_recorded_luminance_estimate(astra):
+    """The IR image is the record's estimate (ros.yml /camera/ir/image_raw notes, import.md):
+    0.299 R + 0.587 G + 0.114 B of the rendered colour's 8-bit channels, scaled by 1023/255
+    into the 10-bit range of the Y10 stream and truncated, mono16 0-1023."""
+    node, cam = astra
+    rec = recorded_camera(node, "/camera/ir/image_raw")
+    assert rec["encoding"] == "mono16"
+    w, h = int(cam.rgb["width"]), int(cam.rgb["height"])
+    rng = np.random.default_rng(7)
+    rgb = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+    rgb[0, 0], rgb[0, 1] = (255, 255, 255), (0, 0, 0)
+    depth = np.full((h, w), 1.0, np.float32)
+    cam._frame({"width": w, "height": h, "stamp": 12.5}, rgb.tobytes() + depth.tobytes())
+    img = node.sent["/camera/ir/image_raw"][-1]
+    assert (img.encoding, img.step) == ("mono16", w * 2)
+    ir = np.frombuffer(img.data, np.uint16).reshape(h, w)
+    f = rgb.astype(np.float64)
+    want = np.floor((0.299 * f[:, :, 0] + 0.587 * f[:, :, 1] + 0.114 * f[:, :, 2]) * 1023 / 255)
+    assert np.abs(ir.astype(np.int64) - want.astype(np.int64)).max() <= 1   # float32 rounding
+    assert ir[0, 0] in (1022, 1023) and ir[0, 1] == 0 and ir.max() <= 1023
 
 
 def test_toggle_stops_and_restarts_a_stream(astra):
@@ -218,6 +239,41 @@ def test_lazy_pipeline_follows_the_drivers_subscriber_callbacks():
     # a leave and a join in quick succession: the join (re)starts it, as on the driver
     assert go(go(True, "unsubscribe", "rgb"), "subscribe", "rgb", rgb=1) is True
     assert go(False, "unsubscribe", "rgb") is False
+    # a successful toggle restarts it, subscribers or not (toggleSensor)
+    assert go(False, "toggle", None) is True
+    assert go(True, "toggle", None) is True
+
+
+def test_a_toggle_restarts_the_pipeline_without_subscribers(astra):
+    """toggle_<stream> stops the pipeline, sets the stream and starts the pipeline again,
+    looking at no subscriber (ros.yml /camera/toggle_ir notes): with nobody subscribed the
+    camera then streams its enabled streams, until an image topic loses its last subscriber
+    while none has any. A toggle that fails leaves the pipeline as it was."""
+    node, cam = astra
+    link = node.link
+    zero = dict.fromkeys(cam.images + cam.clouds, 0)
+
+    def handle_events():                   # the camera's event thread, run here in order
+        while not cam.events.empty():
+            cam.on_subscriber_event(*cam.events.get_nowait(), zero)
+
+    cam.on_subscriber_event("unsubscribe", "/camera/rgb/image_raw", zero)
+    assert not cam.running and not link.subs
+    assert cam.on_service("/camera/toggle_ir", Msg(data=False)).success is True
+    handle_events()
+    assert cam.running and len(link.subs) == 1
+    hd, payload = frame(cam, 1.0)
+    cam._frame(hd, payload)
+    for topic in ("/camera/rgb/image_raw", "/camera/rgb/camera_info", "/camera/depth/image_raw",
+                  "/camera/depth/camera_info"):
+        assert len(node.sent[topic]) == 1, topic
+    assert "/camera/ir/image_raw" not in node.sent and "/camera/ir/camera_info" not in node.sent
+    cam.on_subscriber_event("unsubscribe", "/camera/depth/image_raw", zero)
+    assert not cam.running and not link.subs
+    with pytest.raises(ServiceException, match="ir Already OFF"):
+        cam.on_service("/camera/toggle_ir", Msg(data=False))
+    handle_events()
+    assert not cam.running and not link.subs
 
 
 def test_subscriber_events_start_and_stop_the_render_stream(astra):
@@ -291,3 +347,110 @@ def test_point_clouds_have_the_drivers_padded_layout(astra):
     pts = np.frombuffer(node.sent["/camera/depth_registered/points"][-1].data,
                         np.uint8).reshape(-1, 20)
     assert (pts[:, 16:20] == [128, 128, 128, 0]).all()     # b, g, r, 0
+
+
+def test_property_services_follow_the_records_estimate(astra):
+    """The device is not simulated: its properties start at 0, false for booleans but colour
+    and IR auto exposure true; a setter stores its value, the matching getter returns it and a
+    reset restores 0 (ros.yml /camera/camera notes; get_*_auto_exposure, set_auto_white_balance,
+    get_auto_white_balance, get_ldp_status rows)."""
+    node, cam = astra
+
+    def get(base):
+        res = cam.on_service(f"/camera/{base}", Msg())
+        assert res.success is True and res.message == "", base
+        return res.data
+
+    for stream in ("depth", "ir", "color"):
+        for prop in ("exposure", "gain"):
+            assert get(f"get_{stream}_{prop}") == 0, (stream, prop)
+    assert get("get_depth_auto_exposure") is False
+    assert get("get_ir_auto_exposure") is True and get("get_color_auto_exposure") is True
+    assert get("get_white_balance") == 0 and get("get_auto_white_balance") == 0
+    assert get("get_ldp_status") is False
+
+    for stream in ("depth", "ir", "color"):
+        for prop, value in (("exposure", 120), ("gain", 37)):
+            res = cam.on_service(f"/camera/set_{stream}_{prop}", Msg(data=value))
+            assert (res.success, res.message) == (True, "")
+            assert get(f"get_{stream}_{prop}") == value
+            assert cam.on_service(f"/camera/reset_{stream}_{prop}", Msg()) is not None
+            assert get(f"get_{stream}_{prop}") == 0
+    assert cam.on_service("/camera/set_white_balance", Msg(data=4600)).success is True
+    assert get("get_white_balance") == 4600
+    cam.on_service("/camera/reset_white_balance", Msg())
+    assert get("get_white_balance") == 0
+    # an int32 passed as a bool: any non-zero value is on, read back as 1
+    assert cam.on_service("/camera/set_auto_white_balance", Msg(data=5)).success is True
+    assert get("get_auto_white_balance") == 1
+    for stream in ("depth", "ir", "color"):
+        want = stream == "depth"
+        assert cam.on_service(f"/camera/set_{stream}_auto_exposure", Msg(data=want)).success
+        assert get(f"get_{stream}_auto_exposure") is want
+    assert cam.on_service("/camera/set_ldp", Msg(data=True)).success is True
+    assert get("get_ldp_status") is True
+
+
+def test_a_mirror_flips_only_its_published_image(astra):
+    """set_<stream>_mirror's estimate (ros.yml): true flips that stream's published image
+    left-right, as the driver's flip_<stream> does, false restores it; the point clouds stay
+    unmirrored."""
+    node, cam = astra
+    w, h = int(cam.rgb["width"]), int(cam.rgb["height"])
+    col = np.arange(w)
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[:, :, 0] = col % 256
+    depth = np.tile((1.0 + col * 0.001).astype(np.float32), (h, 1))
+    hd, payload = {"width": w, "height": h, "stamp": 12.5}, rgb.tobytes() + depth.tobytes()
+
+    def images():
+        cam._frame(hd, payload)
+        got = {}
+        for topic, shape, dtype in (("/camera/rgb/image_raw", (h, w, 3), np.uint8),
+                                    ("/camera/depth/image_raw", (h, w), np.uint16),
+                                    ("/camera/ir/image_raw", (h, w), np.uint16)):
+            got[topic] = np.frombuffer(node.sent[topic][-1].data, dtype).reshape(shape)
+        got["cloud"] = node.sent["/camera/depth/points"][-1].data
+        return got
+
+    plain = images()
+    for stream, topic in (("color", "/camera/rgb/image_raw"), ("depth", "/camera/depth/image_raw"),
+                          ("ir", "/camera/ir/image_raw")):
+        assert cam.on_service(f"/camera/set_{stream}_mirror", Msg(data=True)).success is True
+        got = images()
+        assert np.array_equal(got[topic], plain[topic][:, ::-1]), stream
+        assert not np.array_equal(got[topic], plain[topic]), stream
+        assert got["cloud"] == plain["cloud"]
+        assert cam.on_service(f"/camera/set_{stream}_mirror", Msg(data=False)).success is True
+        got = images()
+        assert all(np.array_equal(got[t], plain[t]) for t in plain if t != "cloud"), stream
+
+
+def test_with_the_laser_off_there_is_no_depth(astra):
+    """set_laser's estimate (ros.yml): with data false the depth image holds no valid depth
+    (every pixel 0) and the point clouds no points, until data true."""
+    node, cam = astra
+    hd, payload = frame(cam, 1.0)
+    assert cam.on_service("/camera/set_laser", Msg(data=False)).success is True
+    cam._frame(hd, payload)
+    assert not np.frombuffer(node.sent["/camera/depth/image_raw"][-1].data, np.uint16).any()
+    assert node.sent["/camera/depth/points"][-1].width == 0
+    assert node.sent["/camera/depth_registered/points"][-1].width == 0
+    assert len(node.sent["/camera/rgb/image_raw"]) == 1        # colour and IR go on
+    assert len(node.sent["/camera/ir/image_raw"]) == 1
+    assert cam.on_service("/camera/set_laser", Msg(data=True)).success is True
+    cam._frame(hd, payload)
+    assert (np.frombuffer(node.sent["/camera/depth/image_raw"][-1].data, np.uint16) == 1000).all()
+    assert node.sent["/camera/depth/points"][-1].width == hd["width"] * hd["height"]
+
+
+def test_switch_ir_takes_only_left_or_right(astra):
+    """switch_ir (ros.yml): data must be "left" or "right", else the call fails without
+    touching the device."""
+    node, cam = astra
+    for bad in ("up", "", "LEFT"):
+        with pytest.raises(ServiceException):
+            cam.on_service("/camera/switch_ir", Msg(data=bad))
+    for good in ("left", "right"):
+        res = cam.on_service("/camera/switch_ir", Msg(data=good))
+        assert res is None or res.success is True

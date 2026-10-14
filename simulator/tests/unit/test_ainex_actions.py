@@ -1,10 +1,9 @@
 """The AiNex's action groups on the wire (wire/robots/ainex_actions.py) are the robot
 specification's estimated groups, `robots_specs/ainex/action_groups.yml` (named by
 ros.yml's motions[action_group].command.estimated_groups), as offsets from the recorded
-init pose -- `wave`, `raise_hands` and `nod` the same groups, frame for frame, the simulator
-served from its own code before the record held them, and the record's
-stand-ins under the vendor's names -- converted to pulses by the servo
-map, each written as the .d6a the vendor player reads by that name."""
+init pose, the `/ainex_controller/init_pose` parameter of ros.yml -- the record's own groups
+and its stand-ins under the vendor's names -- converted to pulses by the servo map, each
+written as the .d6a the vendor player reads by that name."""
 
 from __future__ import annotations
 
@@ -19,40 +18,17 @@ for p in (str(SHARED), str(SHARED / "wire"), str(SHARED / "wire" / "robots")):
 
 import registry  # noqa: E402
 
-#: the groups the simulator served before they moved into the record
-SERVED_BEFORE = {
-    "wave": [
-        (600, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_yaw": 0.0}),
-        (400, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_pitch": 0.6}),
-        (400, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_pitch": -0.2}),
-        (400, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_pitch": 0.6}),
-        (400, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_pitch": -0.2}),
-        (400, {"r_sho_pitch": -1.2, "r_sho_roll": -1.3, "r_el_pitch": 0.6}),
-        (600, {}),
-    ],
-    "raise_hands": [
-        (800, {"r_sho_roll": -1.4, "l_sho_roll": 1.4}),
-        (800, {"r_sho_roll": -2.4, "l_sho_roll": 2.4}),
-        (800, {"r_sho_roll": -1.4, "l_sho_roll": 1.4}),
-        (800, {}),
-    ],
-    "nod": [
-        (400, {"head_tilt": -0.4}),
-        (400, {"head_tilt": 0.1}),
-        (400, {"head_tilt": -0.4}),
-        (400, {}),
-    ],
-}
-#: the init pose's arms the groups were written from (vendor legs, head and grippers; arms
-#: relaxed down at the sides), which the recorded init pose holds
-ARMS_DOWN = {"l_sho_pitch": 0.0, "l_sho_roll": -1.45, "l_el_pitch": 0.0, "l_el_yaw": 0.0,
-             "r_sho_pitch": 0.0, "r_sho_roll": 1.45, "r_el_pitch": 0.0, "r_el_yaw": 0.0}
-
-
 def _record():
     import yaml
 
     return yaml.safe_load((Path(registry.get("ainex").folder_path) / "action_groups.yml").read_text())
+
+
+def _recorded_init_pose():
+    import yaml
+
+    iface = yaml.safe_load((Path(registry.get("ainex").folder_path) / "ros.yml").read_text())
+    return next(p["value"] for p in iface["parameters"] if p["name"] == "/ainex_controller/init_pose")
 
 
 def test_the_groups_are_the_records_estimates(monkeypatch):
@@ -65,13 +41,16 @@ def test_the_groups_are_the_records_estimates(monkeypatch):
     # every group of the record, frame for frame, and nothing else
     assert served == {n: [(f["time_ms"], dict(f["offsets_rad"] or {})) for f in g["frames"]]
                       for n, g in doc["groups"].items()}
-    assert {n: served[n] for n in SERVED_BEFORE} == SERVED_BEFORE
-    # the stand-ins under the vendor's names, among them the record's vendor example
+    # the stand-ins under the vendor's names, among them the record's vendor example, and the
+    # record's own groups beside them
     stand_ins = {n for n, g in doc["groups"].items() if g.get("vendor_source")}
     assert {"left_shot", "right_shot", "greet", "twist", "stand", "walk_ready", "hand_open",
             "hand_back"} <= stand_ins
-    pose = ainex_actions.init_pose(robot)
-    assert {k: pose[k] for k in ARMS_DOWN} == ARMS_DOWN
+    assert {"wave", "raise_hands", "nod"} <= set(served) - stand_ins
+    # the offsets are from the recorded init pose, ros.yml's literal boot value, and every
+    # group ends there (its last frame names no joint)
+    assert ainex_actions.init_pose(robot) == _recorded_init_pose()
+    assert all(frames[-1][1] == {} for frames in served.values())
 
 
 def test_no_group_is_clamped_by_the_servo_map(monkeypatch):

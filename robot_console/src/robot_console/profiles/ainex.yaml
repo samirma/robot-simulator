@@ -7,8 +7,23 @@ sources:
     url: https://github.com/Hiwonder/ainex
     branch: main
     revision: e8fe2a816797cf83054135160df5a82ec3596a69
-  docs:
-    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/
+  ainex_docs_ch1:
+    url: "https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/1.ROS%20Robot%20Introductory%20Course.html"
+    sha256: 20015f6f941816ef9d89add963ba9e764d4b9eef51590cb275bf8fa215b0b9ee
+    retrieved: "2026-10-14"
+    note: >-
+      The vendor docs (AiNex, Raspberry Pi 5 version), chapter 1 "ROS Robot Introductory Course": the live page as
+      served (61377 bytes; two fetches, same digest), pinned by this digest: the Wayback Machine holds no capture of any
+      AiNex docs page (CDX lookup, 2026-10-14). Its lines are cited as
+      ainex_docs_ch1:docs/1.ROS%20Robot%20Introductory%20Course.html#L<n>.
+  ainex_docs_ch5:
+    url: "https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html"
+    sha256: a874c9bb4a10f38339e506af9f5086d1490b85a3b30ad69b08dc4c21db86795c
+    retrieved: "2026-10-14"
+    note: >-
+      The vendor docs, chapter 5 "ROS Robot Control Course": the live page as served (267389 bytes; two fetches, same
+      digest), pinned as chapter 1 is. Its lines are cited as
+      ainex_docs_ch5:docs/5.ROS%20Robot%20Control%20Course.html#L<n>.
 
 boot:
   launches:
@@ -30,9 +45,9 @@ boot:
     systemd unit start_app_node.service (enabled by ainex:src/ainex_bringup/service/install.sh#L4)
     runs `roslaunch ainex_bringup bringup.launch` (ainex:src/ainex_bringup/service/start_app_node.service#L10;
     same in ainex:src/ainex_bringup/scripts/start_app_node.sh#L4). bringup.launch documents itself as the
-    auto-start launch (ainex:src/ainex_bringup/launch/bringup.launch#L2-L15); vendor docs stop/start it with
-    `sudo systemctl stop|start start_app_node.service`
-    (https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html).
+    auto-start launch (ainex:src/ainex_bringup/launch/bringup.launch#L2-L15); the vendor docs start it with
+    `sudo systemctl start start_app_node.service` (ainex_docs_ch5:docs/5.ROS%20Robot%20Control%20Course.html#L1959-L1961)
+    and restart it with `sudo systemctl restart start_app_node.service` (ainex_docs_ch1:docs/1.ROS%20Robot%20Introductory%20Course.html#L866-L870).
     Chain: usb_cam_with_calib (usb_cam node "camera" + image_proc rectify nodelet), base.launch
     (sensor_node, ainex_controller.launch -> ros_robot_controller + ainex_controller, imu.launch ->
     imu_calib apply_calib + imu_complementary_filter), joystick_control.launch (joy_node + joystick_control),
@@ -44,9 +59,9 @@ namespace: null
 
 link_budget_mbps: 40
 link_budget_policy: >-
-  Console policy, as for the wheeled bases: the camera may take at most 40 Mbit/s of the link. The gait runs until a
-  /walking/command stop call arrives on the same rosbridge link as the images, with no watchdog (see `watchdog`,
-  `teleop_walk.stop`). No vendor source states the link's capacity.
+  Console policy of this profile: its cameras (the raw and the rectified head-camera stream) together may take at most
+  40 Mbit/s of the link. The gait runs until a /walking/command stop call arrives on the same rosbridge link as the
+  images, with no watchdog (see `watchdog`, `teleop_walk.stop`). No vendor source states the link's capacity.
 
 owned_prefixes:
   - "/walking/"
@@ -552,6 +567,7 @@ teleop_walk:
       limit: 0.02
       unit: m
       source: "ainex:src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L29-L30"
+      limit_source: "ainex:src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L114-L115"
       policy: >-
         0.01 m per step = the stride every app speed preset uses (ainex_controller.py#L470,#L511,#L554);
         limit 0.02 = GaitManager tested range (update_param rejects |x|>0.02, gait_manager.py#L114-L115);
@@ -562,6 +578,7 @@ teleop_walk:
       limit: 0.02
       unit: m
       source: "ainex:src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L31"
+      limit_source: "ainex:src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L116-L117"
       policy: >-
         0.01 m (app presets ainex_controller.py#L472,#L513,#L556); limit 0.02 = GaitManager check
         (gait_manager.py#L116-L117); controller hard clamp +-0.05 (ainex_controller.py#L73,#L616-L620).
@@ -571,6 +588,7 @@ teleop_walk:
       limit: 10.0
       unit: deg
       source: "ainex:src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L77"
+      limit_source: "ainex:src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L626-L630"
       policy: >-
         5 deg per step (below the joystick's 8 deg, ainex:src/ainex_peripherals/scripts/joystick_control.py#L62-L67);
         limit = controller clamp +-10 deg (ainex_controller.py#L626-L630) = GaitManager range (gait_manager.py#L35,#L118-L119).
@@ -626,11 +644,13 @@ head:
       min/max = vendor app 'control' mode pan range pulses 125..875 (app_node.py#L89) converted with
       angle2pulse: pulse = 500 + rad*1000/(240 deg) (ainex_controller.py#L24-L25,#L320-L322;
       servo_controller.yaml#L222-L231 init 500, 0..1000). Hardware/URDF limit +-2.09 rad
-      (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L788-L790). Direction: the
-      vendor model's head_pan joint turns about -Z (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787),
-      so a negative pan turns the head to the robot's left (console spec §2.1): teleop's
-      Left key and the page's head pad send a negative pan for left. Note for hardware checks: the vendor app's
-      find-ball 'left' uses pan pulse 650, a positive pan (app_node.py#L144-L146).
+      (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L788-L790). Direction: a positive
+      pan turns the head to the robot's left. The vendor app's find-ball sweep names its pan pulse 650
+      (a positive pan) 'left' and 350 'right' (app_node.py#L143-L150), its head tracking raises the pan
+      pulse for an object left of the image centre (app_node.py#L709-L715) and it kicks with the left foot
+      when the pan pulse is above 500 (app_node.py#L727-L731). The vendor model's head_pan joint turns about
+      -Z (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787), where a left turn
+      is negative: the model draws the commanded pan negated (model.joints head_pan, scale -1).
     policy: "slew 1.0 rad/s (servo max ~0.2 s/60 deg, ainex_controller.py#L177); duration 0.2 s per command as the app's manual head moves (app_node.py#L684)"
   tilt:
     topic: /head_tilt_controller/command
@@ -691,7 +711,7 @@ controls:
     type: ainex_interfaces/HeadState
     template: {position: "$position", duration: "$duration"}
     fields:
-      - {name: position, label: "Pan (- = left, + = right)", min: -1.57, max: 1.57, default: 0.0, unit: rad, source: "ainex:src/ainex_app/scripts/app_node.py#L89", note: "Sign: the vendor model's head_pan turns about -Z (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787; console spec §2.1)."}
+      - {name: position, label: "Pan (+ = left, - = right)", min: -1.57, max: 1.57, default: 0.0, unit: rad, source: "ainex:src/ainex_app/scripts/app_node.py#L89", note: "Sign: the vendor app's 'left' head poses are pan pulses above 500, positive pans (ainex:src/ainex_app/scripts/app_node.py#L143-L150, #L709-L715, #L727-L731); the vendor model's head_pan turns about -Z, so the model draws it negated (ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L786-L787)."}
       - {name: duration, label: "Duration", min: 0.2, max: 2.0, default: 0.5, unit: s, policy: "console policy; controller converts to ms (ainex_controller.py#L339)"}
     stop: null
     prerequisites: [/head_pan_controller/command]
@@ -1022,7 +1042,7 @@ controls:
         label: "Action group"
         choices: [stand, walk_ready, greet, twist, left_shot, right_shot, hand_open, hand_back]
         default: stand
-        source: "https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html"
+        source: "ainex:src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L375-L384"
         choice_sources:
           stand: "ainex:src/ainex_example/scripts/color_track/color_track_node.py#L51"
           walk_ready: "ainex:src/ainex_example/scripts/visual_patrol/visual_patrol_node.py#L44"
@@ -1035,8 +1055,10 @@ controls:
         policy: >-
           The .d6a files live on the robot at /home/ubuntu/software/ainex_controller/ActionGroups
           (ainex:src/ainex_driver/ainex_kinematics/src/ainex_kinematics/motion_manager.py#L16,#L72) and are NOT in the
-          pinned repo; choices are names the pinned code / vendor docs (5.1.6 Action Group Calling) invoke on a standing
-          robot. Excluded on purpose: walking groups (go_forward), fall recovery (lie_to_stand, recline_to_stand),
+          pinned repo; the controller plays the group the message names (source). Choices are names the pinned code
+          invokes on a standing robot (choice_sources), as the vendor docs' 5.1.6 Action Group Calling plays left_shot
+          and right_shot (ainex_docs_ch5:docs/5.ROS%20Robot%20Control%20Course.html#L1528, #L1584-L1585; the same demo is
+          ainex:src/ainex_tutorial/scripts/gait_control/run_action_demo.py#L22-L23). Excluded on purpose: walking groups (go_forward), fall recovery (lie_to_stand, recline_to_stand),
           obstacle/stair/pick-up groups. An unknown name is ignored ('can not find aciton file', motion_manager.py#L97-L99).
     stop: null
     prerequisites: [/app/set_action]
@@ -1120,13 +1142,25 @@ model:
     between joint origins, terminal links to their centre of mass; torso and head as boxes bounding their meshes. The fixed camera
     and imu frames are not drawn (the URDF attaches the camera to body_link, not to the head). The boot publishes no joint
     positions (no /joint_states, so feedback is null); the page polls reads.joint_positions instead and draws each joint at the
-    measured value of the control field that commands it. Every joint is commanded by the control of its servo, in the URDF
-    joint's own rad: the controller sends the same goal_position to the Gazebo joint controller or, through angle2pulse, to
-    the servo (ainex:src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L196-L203). That is shown for the gait's
-    joints (legs, shoulder pitch). Open for the other arm joints: the vendor's standing pose (init_pose.yaml#L9, l_sho_roll
-    1.293) drawn on the URDF's axes holds the arms raised, while the vendor's Gazebo spawn puts them down at l_sho_roll -1.403
-    (ainex:src/ainex_simulations/ainex_gazebo/launch/spwan_model.launch#L5); whether the shoulder-roll servos turn with the
-    URDF axis is not documented, so check it on the hardware.
+    measured value of the control field that commands it. Every joint is commanded by the control of its servo and turns by
+    that control's angle, negated where the joint turns the servo's opposite way (scale -1, each with its sources). The legs
+    turn as the controller's angles: the controller sends the gait's goal_position unchanged to the Gazebo joint controllers
+    or, through angle2pulse, to the servos (ainex:src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L196-L203).
+    The head pan is negated: the vendor app's left is a positive pan (ainex:src/ainex_app/scripts/app_node.py#L143-L150), a
+    negative head_pan on the URDF's -Z axis. The URDF's zero holds the arms out sideways; the vendor's Gazebo poses them only
+    at its spawn (the controller sends the init pose to the servos on hardware only, ainex_controller.py#L113-L116), so the
+    hardware settles the arms. The boot stands the robot at init_pose.yaml, which the bus readback returns, with its arms hanging at its
+    sides (docs 1.2.2.2 Start the Robot, image4: ainex_docs_ch1:docs/1.ROS%20Robot%20Introductory%20Course.html#L401-L411), and
+    the vendor's Gazebo spawn hangs them at shoulder rolls of the opposite sign
+    (ainex:src/ainex_simulations/ainex_gazebo/launch/spwan_model.launch#L4-L5): both shoulder rolls are negated. Each left/right
+    servo pair is mirrored (the init pose, a symmetric stance, puts every pair at pulses summing to 1000), so a mirrored motion
+    is opposite controller angles. The URDF turns both shoulder pitches, and both elbow pitches, about the same -Y axis, where a
+    mirrored motion is the same angle, so one side of each is negated: the right shoulder pitch, which the docs' beckoning
+    swings forward with servo 14 at pulse 500 (docs 5.1.3.1 Action Editing, step 4: ainex_docs_ch5:docs/5.ROS%20Robot%20Control%20Course.html#L906), and, as an
+    estimate (no pinned source shows which side), the right elbow pitch. About the shoulder rolls' and grippers' X axes and
+    the elbow yaws' Z axes a mirrored motion is opposite angles, as on the servos, so both sides of each turn alike: the
+    spawn's elbow yaws have the init pose's signs (spwan_model.launch#L5), so they keep the servos' angles and the forearms
+    point forward as in the docs' photo; no pinned source shows the grippers' direction, drawn as the servos' angles.
   root: base_link
   feedback: null
   joints:
@@ -1143,15 +1177,15 @@ model:
     - {name: l_knee, type: revolute, parent: l_hip_pitch_link, child: l_knee_link, xyz: [-0.00037204, -5.0e-05, -0.096886], rpy: [0, 0, 0], axis: [0, 1, 0], min: -2.09, max: 2.09, command: [{control: l_knee, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L604-L624"}
     - {name: l_ank_pitch, type: revolute, parent: l_knee_link, child: l_ank_pitch_link, xyz: [0.001037, 0, -0.089077], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: l_ank_pitch, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L661-L681"}
     - {name: l_ank_roll, type: revolute, parent: l_ank_pitch_link, child: l_ank_roll_link, xyz: [-0.019037, -0.02, 0], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: l_ank_roll, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L718-L738"}
-    - {name: head_pan, type: revolute, parent: body_link, child: head_pan_link, xyz: [-0.00410029, 0, 0.1078], rpy: [0, 0, 0], axis: [0, 0, -1], min: -2.09, max: 2.09, command: [{control: head_pan, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L776-L796"}
+    - {name: head_pan, type: revolute, parent: body_link, child: head_pan_link, xyz: [-0.00410029, 0, 0.1078], rpy: [0, 0, 0], axis: [0, 0, -1], min: -2.09, max: 2.09, command: [{control: head_pan, field: position, scale: -1, source: "ainex:src/ainex_app/scripts/app_node.py#L143-L150"}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L776-L796"}
     - {name: head_tilt, type: revolute, parent: head_pan_link, child: head_tilt_link, xyz: [0.00904595, -0.0185734, 0.0281579], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: head_tilt, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L833-L853"}
-    - {name: r_sho_pitch, type: revolute, parent: body_link, child: r_sho_pitch_link, xyz: [-5.46274e-05, -0.052491, 0.087448], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: r_sho_pitch, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L922-L942"}
-    - {name: r_sho_roll, type: revolute, parent: r_sho_pitch_link, child: r_sho_roll_link, xyz: [0.0200035, -0.021506, 0], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: r_sho_roll, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L979-L999"}
-    - {name: r_el_pitch, type: revolute, parent: r_sho_roll_link, child: r_el_pitch_link, xyz: [-0.0200035, -0.0741099, 0], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: r_el_pitch, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1036-L1056"}
+    - {name: r_sho_pitch, type: revolute, parent: body_link, child: r_sho_pitch_link, xyz: [-5.46274e-05, -0.052491, 0.087448], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: r_sho_pitch, field: position, scale: -1, source: "ainex:src/ainex_driver/ainex_kinematics/config/servo_controller.yaml#L62-L71,#L172-L181", note: "servos 13 and 14 mirror each other (init 875 and 125, both flipped), so a mirrored swing is opposite controller angles, while both URDF shoulder pitches turn about -Y; the right is negated: the docs' beckoning swings the right arm forward, a positive angle here, with servo 14 at pulse 500, -1.571 controller rad (docs 5.1.3.1 Action Editing, step 4, ainex_docs_ch5:docs/5.ROS%20Robot%20Control%20Course.html#L906), and both arms then reach 2.09 rad forward and 0.523 back (the servos' ranges)"}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L922-L942"}
+    - {name: r_sho_roll, type: revolute, parent: r_sho_pitch_link, child: r_sho_roll_link, xyz: [0.0200035, -0.021506, 0], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: r_sho_roll, field: position, scale: -1, source: "ainex:src/ainex_simulations/ainex_gazebo/launch/spwan_model.launch#L4-L5", note: "the boot's r_sho_roll -1.293 controller rad (init_pose.yaml#L20) hangs the arm at the side (docs 1.2.2.2 Start the Robot, image4, ainex_docs_ch1:docs/1.ROS%20Robot%20Introductory%20Course.html#L411); the vendor's Gazebo spawn hangs it at r_sho_roll +1.403 on this axis"}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L979-L999"}
+    - {name: r_el_pitch, type: revolute, parent: r_sho_roll_link, child: r_el_pitch_link, xyz: [-0.0200035, -0.0741099, 0], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: r_el_pitch, field: position, scale: -1, source: "ainex:src/ainex_driver/ainex_kinematics/config/init_pose.yaml#L10,#L21", note: "estimate: the init pose's elbow pitches, -0.10 and +0.10 controller rad on servos 17 and 18 (init 500, unflipped), are a mirrored pair, while both URDF elbow pitches turn about -Y, so one side is negated; no pinned source shows which, and the right is negated as for the shoulder pitch"}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1036-L1056"}
     - {name: r_el_yaw, type: revolute, parent: r_el_pitch_link, child: r_el_yaw_link, xyz: [0.000397813, -0.0170183, 0.0190702], rpy: [0, 0, 0], axis: [0, 0, 1], min: -2.09, max: 2.09, command: [{control: r_el_yaw, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1093-L1113"}
     - {name: r_gripper, type: revolute, parent: r_el_yaw_link, child: r_gripper_link, xyz: [0.0198902, -0.0892356, -0.0190702], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: r_gripper, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1150-L1170"}
     - {name: l_sho_pitch, type: revolute, parent: body_link, child: l_sho_pitch_link, xyz: [-5.4627e-05, 0.052491, 0.087448], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: l_sho_pitch, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1207-L1227"}
-    - {name: l_sho_roll, type: revolute, parent: l_sho_pitch_link, child: l_sho_roll_link, xyz: [0.020003, 0.021507, 0], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: l_sho_roll, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1264-L1284"}
+    - {name: l_sho_roll, type: revolute, parent: l_sho_pitch_link, child: l_sho_roll_link, xyz: [0.020003, 0.021507, 0], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: l_sho_roll, field: position, scale: -1, source: "ainex:src/ainex_simulations/ainex_gazebo/launch/spwan_model.launch#L4-L5", note: "the boot's l_sho_roll +1.293 controller rad (init_pose.yaml#L9) hangs the arm at the side (docs 1.2.2.2 Start the Robot, image4, ainex_docs_ch1:docs/1.ROS%20Robot%20Introductory%20Course.html#L411); the vendor's Gazebo spawn hangs it at l_sho_roll -1.403 on this axis"}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1264-L1284"}
     - {name: l_el_pitch, type: revolute, parent: l_sho_roll_link, child: l_el_pitch_link, xyz: [-0.020003, 0.074109, 0], rpy: [0, 0, 0], axis: [0, -1, 0], min: -2.09, max: 2.09, command: [{control: l_el_pitch, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1321-L1341"}
     - {name: l_el_yaw, type: revolute, parent: l_el_pitch_link, child: l_el_yaw_link, xyz: [0.00039506, 0.017019, 0.019072], rpy: [0, 0, 0], axis: [0, 0, 1], min: -2.09, max: 2.09, command: [{control: l_el_yaw, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1378-L1398"}
     - {name: l_gripper, type: revolute, parent: l_el_yaw_link, child: l_gripper_link, xyz: [0.019893, 0.089232, -0.019072], rpy: [0, 0, 0], axis: [1, 0, 0], min: -2.09, max: 2.09, command: [{control: l_gripper, field: position}], source: "ainex:src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1435-L1455"}

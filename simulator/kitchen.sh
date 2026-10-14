@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start one engine's simulation: a household scene with its six worktop objects (apple,
-# plate, bowl, mug, banana, lemon) on the worktop, no robot, headless or in a MuJoCo
-# window. Robots are added later, by id, with ./spawn.sh.
+# plate, bowl, mug, tomato, egg; the engine's own models) on the worktop, no robot,
+# headless or in a MuJoCo window. Robots are added later, by id, with ./spawn.sh.
 #
 #   ./kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujoco]
 #                      [--sim-port <p>]

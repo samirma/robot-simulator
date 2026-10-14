@@ -1,13 +1,10 @@
 """The engines' setup and repair (spec §2.1, §4): a moved or copied checkout repairs itself
-(the venv's recorded paths, MolmoSpaces' absolute asset links), a fetch refuses a file that
-does not match its pinned digest and leaves no unverified file behind, and the vendored
-upstreams are never modified."""
+(the venv's recorded paths, MolmoSpaces' absolute asset links), setup installs the engine's
+own worktop objects and checks them, and the vendored upstreams are never modified."""
 
-import importlib.util
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -63,50 +60,29 @@ def test_moved_asset_links_are_pointed_at_this_checkouts_cache(tmp_path):
     assert os.readlink(assets / "objects" / "Pear.xml") == str(gone / "objects" / "thor" / "Pear.xml")
 
 
-def load_fetch_objects():
-    spec = importlib.util.spec_from_file_location("fetch_objects_under_test",
-                                                  SHARED / "tools" / "fetch_objects.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+@pytest.mark.parametrize("engine", ["molmospaces", "robocasa"])
+def test_setup_installs_and_checks_the_engines_own_worktop_objects(engine):
+    """Spec §2.1, §4: the worktop objects' models are the engine's own, installed by its
+    `run.sh setup` with its other objects: setup fetches nothing else for them and ends by
+    checking that the six are installed (`worktop_objects.py check <engine>`)."""
+    run_sh = (SIM / engine / "run.sh").read_text()
+    setup = run_sh.split("do_setup() {", 1)[1].split("\n}", 1)[0]
+    lines = [ln.strip() for ln in setup.splitlines() if ln.strip()]
+    assert lines[-2:] == ["check_worktop_objects", 'echo ">> setup complete"'], lines[-3:]
+    assert "fetch_worktop_objects" not in run_sh
+    common = (SHARED / "engine_common.sh").read_text()
+    check = common.split("check_worktop_objects() {", 1)[1].split("\n}", 1)[0]
+    assert '"$PY" "$SHARED_ROOT/worktop_objects.py" check "$ENGINE_NAME"' in check
+    assert not (SHARED / "objects").exists() and not (SHARED / "tools" / "fetch_objects.py").exists()
 
 
-def test_fetch_objects_refuses_a_mismatch_and_leaves_no_unverified_file(tmp_path, monkeypatch):
-    """One fetched file does not match its pinned digest: nothing is moved into place (not
-    even the files that did match), a file already there that does not match is removed,
-    and no staging directory is left."""
-    fo = load_fetch_objects()
-    shared = tmp_path / "simulator" / "shared"
-    (shared / "objects").mkdir(parents=True)
-    source = tmp_path / "source"
-    good, bad = b"verified bytes", b"tampered bytes"
-    for name, data in (("apple", good), ("mug", bad)):
-        (source / name).mkdir(parents=True)
-        (source / name / "textured.obj").write_bytes(data)
-    ycb = Path("simulator/shared/objects/ycb")
-    stale = tmp_path / ycb / "lemon" / "textured.obj"
-    stale.parent.mkdir(parents=True)
-    stale.write_bytes(b"stale")
-    digest = fo.hashlib.sha256
-    manifest = shared / "objects" / "ycb.sha256"
-    manifest.write_text("".join(f"{d}  {rel}\n" for d, rel in (
-        (digest(good).hexdigest(), ycb / "apple" / "textured.obj"),
-        (digest(good).hexdigest(), ycb / "mug" / "textured.obj"),
-        (digest(good).hexdigest(), ycb / "lemon" / "textured.obj"))))
-    monkeypatch.setattr(fo, "SHARED", shared)
-    monkeypatch.setattr(fo, "ROOT", tmp_path)
-    monkeypatch.setattr(fo, "MANIFEST", manifest)
-    (source / "lemon").mkdir()
-    (source / "lemon" / "textured.obj").write_bytes(good)
-    monkeypatch.setattr(fo, "URL", source.as_uri() + "/{name}/{file}")
-    assert fo.main([]) == 1
-    assert not [p for p in (tmp_path / ycb).rglob("*") if p.is_file()]
-    assert not list((shared / "objects").glob(".fetch-objects-*"))
-    # with every file matching, the same fetch puts all of them in place
-    (source / "mug" / "textured.obj").write_bytes(good)
-    assert fo.main([]) == 0
-    assert sorted(p.parent.name for p in (tmp_path / ycb).rglob("*.obj")) == ["apple", "lemon", "mug"]
-    assert fo.main(["--check"]) == 0
+def test_the_worktop_objects_check_names_what_is_missing(tmp_path):
+    """`worktop_objects.py check <engine>` exits non-zero, naming the models, on an assets
+    tree without them."""
+    env = dict(os.environ, MLSPACES_ASSETS_DIR=str(tmp_path), ROBOCASA_ASSETS_DIR=str(tmp_path))
+    for engine in ("molmospaces", "robocasa"):
+        out = run(SHARED / "worktop_objects.py", "check", engine, env=env)
+        assert out.returncode == 1 and "missing" in out.stdout and engine in out.stdout, out.stdout
 
 
 UPSTREAMS = [SIM / "molmospaces" / "upstream", SIM / "robocasa" / "upstream" / "robosuite",

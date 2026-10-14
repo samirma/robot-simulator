@@ -15,18 +15,44 @@ sources:
     note: >-
       Approved community camera boot (workspace spec §1.3), not manufacturer-provided:
       `rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link` beside myagv_active.launch.
-  docs:
-    url: https://docs.elephantrobotics.com/docs/myagv_pi23_en/
+  image_transport_plugins:
+    url: https://github.com/ros-perception/image_transport_plugins
+    tag: "1.15.0"
+    revision: 7825def310eaab518da912bc491266e76eda8742
+    note: >-
+      Not part of usb_cam: the stock Noetic image_transport plugins (compressed, compressedDepth, theora) that
+      image_transport loads for usb_cam's CameraPublisher where they are installed, so their rows are optional. The
+      cited lines are the same in 1.14.0; which release the robot's image installs is not established.
+  image_common:
+    url: https://github.com/ros-perception/image_common
+    tag: "1.12.0"
+    revision: 3eed8b5cf542d356051094535916ca180b2d3e6c
+    note: >-
+      Stock image_transport (Noetic release), which names each plugin's topic and the node handle the plugin
+      configures. The cited lines are the same in 1.12.1.
+  dynamic_reconfigure:
+    url: https://github.com/ros/dynamic_reconfigure
+    tag: "1.7.3"
+    revision: 74076f311ef70b6fb506def97519cf1d8cb7b759
+    note: >-
+      Stock dynamic_reconfigure (Noetic release), whose C++ server each image_transport plugin starts. The cited lines
+      of include/dynamic_reconfigure/server.h are the same from 1.7.0 to 1.7.6.
+  myagv_docs:
+    url: https://github.com/elephantrobotics/myAGV-docs
+    revision: 2510f8a3bd399823dd82088a92b1b2ee62d6d130
+    note: >-
+      The vendor's documentation as Markdown: MYAGV_PI_2023_EN/ holds the pages of
+      https://docs.elephantrobotics.com/docs/myagv_pi23_en/ under the same paths (.md for .html).
 
 boot:
   - "myagv_ros:myagv_odometry/launch/myagv_active.launch"
-  - "usb_cam:nodes/usb_cam_node.cpp (rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link)"
+  - "usb_cam:nodes/usb_cam_node.cpp (camera boot beside myagv_active.launch: rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link)"
 boot_note: >-
   The vendor docs start the robot for normal operation with
   `./start_ydlidar.sh` (powers the lidar via GPIO 20, not a ROS node:
   myagv_ros:myagv_odometry/scripts/start_ydlidar.py#L6-L8) followed by
   `roslaunch myagv_odometry myagv_active.launch`
-  (https://docs.elephantrobotics.com/docs/myagv_pi23_en/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.4-Basic_Control_Based_on_ROS.html ;
+  (myagv_docs:MYAGV_PI_2023_EN/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.4-Basic_Control_Based_on_ROS.md#L7-L18;
   same in myagv_ros:README.md#L18-L27 and #L44-L46). That launch starts
   myagv_odometry_node, joint_state_publisher, robot_state_publisher, three tf
   static_transform_publishers, robot_pose_ekf and includes
@@ -44,9 +70,10 @@ namespace_note: >-
 
 link_budget_mbps: 40
 link_budget_policy: >-
-  Console policy, as for the ROSMASTER X3 PLUS: the camera may take at most 40 Mbit/s of the link. The base has no
-  watchdog and its only stop is one zero Twist on the same rosbridge link as the images (see `watchdog`, `stop`); a
-  640x480 rgb8 frame is about 1.2 MB of base64 JSON. No vendor source states the link's capacity.
+  Console policy of this profile: its cameras (the raw and the JPEG stream) together may take at most 40 Mbit/s of the
+  link. The base has no watchdog and its only stop is one zero Twist on the same rosbridge link as the images (see
+  `watchdog`, `stop`); a 640x480 rgb8 frame is about 1.2 MB of base64 JSON. No vendor source states the link's
+  capacity.
 
 owned_prefixes:
   - "/robot_pose_ekf/"
@@ -229,11 +256,12 @@ topics:
     note: "Stock slam_gmapping private topic `~entropy` (package not vendored); node is named gmapping in the launch."
 
   # ---- camera boot: usb_cam 0.3.7 (node "usb_cam", private NodeHandle "~") ----
+  # Optional: a camera that the authoritative boot (myagv_active.launch) does not start (console spec §1.1).
   - name: /usb_cam/image_raw
     type: sensor_msgs/Image
     direction: out
     rate_hz: 30
-    optional: false
+    optional: true
     source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
     note: >-
       image_transport CameraPublisher "image_raw" on the private handle of node "usb_cam"
@@ -244,7 +272,7 @@ topics:
     type: sensor_msgs/CameraInfo
     direction: out
     rate_hz: 30
-    optional: false
+    optional: true
     source: "usb_cam:nodes/usb_cam_node.cpp#L240-L251"
     note: "Companion of image_raw from advertiseCamera (#L89), published with every image."
   # image_transport plugin topics exist only when the plugins are installed (optional).
@@ -260,13 +288,15 @@ topics:
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:compressed_image_transport/src/compressed_publisher.cpp#L68-L71"
+    note: "Latched, from the compressed plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L185-L186); see /usb_cam/image_raw/compressed/set_parameters."
   - name: /usb_cam/image_raw/compressed/parameter_updates
     type: dynamic_reconfigure/Config
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:compressed_image_transport/src/compressed_publisher.cpp#L68-L71"
+    note: "Latched, from the compressed plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L188); see /usb_cam/image_raw/compressed/set_parameters."
   - name: /usb_cam/image_raw/compressedDepth
     type: sensor_msgs/CompressedImage
     direction: out
@@ -278,13 +308,15 @@ topics:
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:compressed_depth_image_transport/src/compressed_depth_publisher.cpp#L63-L66"
+    note: "Latched, from the compressedDepth plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L185-L186); see /usb_cam/image_raw/compressedDepth/set_parameters."
   - name: /usb_cam/image_raw/compressedDepth/parameter_updates
     type: dynamic_reconfigure/Config
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:compressed_depth_image_transport/src/compressed_depth_publisher.cpp#L63-L66"
+    note: "Latched, from the compressedDepth plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L188); see /usb_cam/image_raw/compressedDepth/set_parameters."
   - name: /usb_cam/image_raw/theora
     type: theora_image_transport/Packet
     direction: out
@@ -296,28 +328,62 @@ topics:
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:theora_image_transport/src/theora_publisher.cpp#L85-L88"
+    note: "Latched, from the theora plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L185-L186); see /usb_cam/image_raw/theora/set_parameters."
   - name: /usb_cam/image_raw/theora/parameter_updates
     type: dynamic_reconfigure/Config
     direction: out
     rate_hz: null
     optional: true
-    source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
+    source: "image_transport_plugins:theora_image_transport/src/theora_publisher.cpp#L85-L88"
+    note: "Latched, from the theora plugin's dynamic_reconfigure server (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L188); see /usb_cam/image_raw/theora/set_parameters."
 
 services:
   - name: /usb_cam/start_capture
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "usb_cam:nodes/usb_cam_node.cpp#L124"
   - name: /usb_cam/stop_capture
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "usb_cam:nodes/usb_cam_node.cpp#L125"
   - name: /usb_cam/set_camera_info
     type: sensor_msgs/SetCameraInfo
-    optional: false
+    optional: true
     source: "usb_cam:nodes/usb_cam_node.cpp#L121"
     note: "camera_info_manager::CameraInfoManager on the node's private handle advertises set_camera_info (stock camera_info_manager behaviour)."
+  # Each image_transport plugin's dynamic_reconfigure server (optional, as the plugins are). On ROS 1 a node's client
+  # library offers only its logger services (workspace spec §1.3), so these are vendor rows, not ROS infrastructure.
+  - name: /usb_cam/image_raw/compressed/set_parameters
+    type: dynamic_reconfigure/Reconfigure
+    optional: true
+    source: "image_transport_plugins:compressed_image_transport/src/compressed_publisher.cpp#L68-L71"
+    note: >-
+      The compressed plugin starts a dynamic_reconfigure server on the node handle of its topic /usb_cam/image_raw/compressed
+      (image_common:image_transport/include/image_transport/simple_publisher_plugin.h#L99-L101, #L126-L129,
+      #L148-L151; usb_cam's base topic image_raw on the node's private handle, usb_cam:nodes/usb_cam_node.cpp#L84-L89),
+      which advertises set_parameters beside parameter_descriptions and parameter_updates
+      (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L182-L188). Not exposed as a control.
+  - name: /usb_cam/image_raw/compressedDepth/set_parameters
+    type: dynamic_reconfigure/Reconfigure
+    optional: true
+    source: "image_transport_plugins:compressed_depth_image_transport/src/compressed_depth_publisher.cpp#L63-L66"
+    note: >-
+      The compressedDepth plugin starts a dynamic_reconfigure server on the node handle of its topic /usb_cam/image_raw/compressedDepth
+      (image_common:image_transport/include/image_transport/simple_publisher_plugin.h#L99-L101, #L126-L129,
+      #L148-L151; usb_cam's base topic image_raw on the node's private handle, usb_cam:nodes/usb_cam_node.cpp#L84-L89),
+      which advertises set_parameters beside parameter_descriptions and parameter_updates
+      (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L182-L188). Not exposed as a control.
+  - name: /usb_cam/image_raw/theora/set_parameters
+    type: dynamic_reconfigure/Reconfigure
+    optional: true
+    source: "image_transport_plugins:theora_image_transport/src/theora_publisher.cpp#L85-L88"
+    note: >-
+      The theora plugin starts a dynamic_reconfigure server on the node handle of its topic /usb_cam/image_raw/theora
+      (image_common:image_transport/include/image_transport/simple_publisher_plugin.h#L99-L101, #L126-L129,
+      #L148-L151; usb_cam's base topic image_raw on the node's private handle, usb_cam:nodes/usb_cam_node.cpp#L84-L89),
+      which advertises set_parameters beside parameter_descriptions and parameter_updates
+      (dynamic_reconfigure:include/dynamic_reconfigure/server.h#L182-L188). Not exposed as a control.
   - name: /robot_pose_ekf/get_status
     type: robot_pose_ekf/GetStatus
     optional: false
@@ -379,9 +445,13 @@ cameras:
     max_rate_hz: 2
     camera_info: /usb_cam/camera_info
     stale_after_s: 1.0
-    optional: false
+    optional: true
+    missing_note: >-
+      The myAGV's camera is started by the approved community camera boot run beside myagv_active.launch
+      (rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link, usb_cam 0.3.7), not by myagv_active.launch itself.
     source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
     policy: >-
+      Optional: the authoritative boot (myagv_active.launch) starts no camera driver (console spec §1.1).
       stale_after_s = max(1.0 s, 5 frame periods at the 30 Hz default framerate, #L101). Console policy: max_rate_hz 2
       (about 20 Mbit/s at 640x480), below the console default because the base keeps its last /cmd_vel with no
       watchdog (myagv_ros:myagv_odometry/src/myAGVSub.cpp#L4-L14 stores it, the 100 Hz loop at #L29-L33 sends it to
@@ -395,6 +465,9 @@ cameras:
     camera_info: /usb_cam/camera_info
     stale_after_s: 2.0
     optional: true
+    missing_note: >-
+      The myAGV's camera is started by the approved community camera boot run beside myagv_active.launch
+      (rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link, usb_cam 0.3.7), not by myagv_active.launch itself.
     source: "usb_cam:nodes/usb_cam_node.cpp#L88-L89"
     policy: >-
       The same frames through image_transport's compressed transport (the stock image_transport_plugins, optional on the
@@ -405,8 +478,11 @@ cameras_note: >-
   myagv_active.launch starts no camera driver (it only publishes the static tf
   base_footprint->camera_link, myagv_ros:myagv_odometry/launch/myagv_active.launch#L9);
   the approved community camera boot is usb_cam 0.3.7 (tag 0.3.7, commit addab4a6) run
-  beside it with `rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link`, whose raw
-  image stream is required.
+  beside it with `rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link`. A camera
+  that the authoritative boot does not start is optional (console spec §1.1), so the camera
+  boot's rows (its image, CameraInfo and services) are optional: a myAGV without the camera
+  boot still validates and drives, and its cameras are shown missing, with the launch that
+  starts them.
 
 sensors:
   # Read-only vendor data the view page shows (console spec §2.5). Each topic is an out topic above.
@@ -418,7 +494,7 @@ sensors:
     caption: "Yaw only: the message holds roll and pitch as zero."
     source: "myagv_ros:myagv_odometry/src/myAGV.cpp#L55"
     note: >-
-      Frame imu_link, inside the base MCU; the record's /imu row says its orientation is yaw only (roll = pitch = 0), the MCU yaw converted from deg to rad. Published together with /odom (myAGV.cpp#L347); its rate follows the MCU's serial reports, which the
+      Frame imu_link (#L264), inside the base MCU; its orientation is yaw only, qua.setRPY(0, 0, yaw * M_PI / 180.0) (#L267): roll = pitch = 0, the MCU's yaw in 0.01 deg (#L197) converted to rad. Published together with /odom (myAGV.cpp#L347); its rate follows the MCU's serial reports, which the
       source does not fix, so the stale threshold is 2 s.
     fields:
       - {name: orientation, label: "Orientation (yaw)", path: orientation, kind: rpy, decimals: 1}
@@ -452,6 +528,22 @@ sensors:
     fields:
       - {name: frame_id, label: "Frame", path: header.frame_id, kind: text}
       - {name: points, label: "Points", path: points, kind: count}
+  - id: joint_states
+    label: "Joint states (/joint_states)"
+    topic: /joint_states
+    type: sensor_msgs/JointState
+    stale_after_s: 2.0
+    caption: "base_up has no encoder: this is joint_state_publisher's default position, not a measurement."
+    source: "myagv_ros:myagv_odometry/launch/myagv_active.launch#L6"
+    policy: >-
+      The boot's stock joint_state_publisher (myagv_active.launch#L6; the package is not in the pinned repository) publishes
+      the URDF's one movable joint, the continuous base_up (myagv_ros:myagv_urdf/urdf/myAGV.urdf#L28-L33), which no driver
+      feeds; the page's 3D model reads it (model.feedback). Shown as the message's lists, with no unit. Its rate is that
+      stock node's, not established from the pinned sources, so, console policy: stale after 2 s, as this profile's other
+      sensors whose rate the sources do not fix.
+    fields:
+      - {name: names, label: "Joints", path: name, kind: list}
+      - {name: positions, label: "Positions", path: position, kind: list}
 
 stop:
   - op: publish
@@ -484,29 +576,32 @@ teleop_base:
       speed: 0.2
       limit: 0.9
       unit: m/s
-      source: "https://docs.elephantrobotics.com/docs/myagv_pi23_en/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.5-Real-time_Mapping_with_Gmapping.html"
+      source: "myagv_docs:MYAGV_PI_2023_EN/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.5-Real-time_Mapping_with_Gmapping.md#L69"
+      limit_source: "myagv_docs:MYAGV_PI_2023_EN/2-ProductFeature/2.1-MachineSpecification.md#L18"
       policy: >-
-        Speed 0.2 = vendor-recommended keyboard linear speed (gmapping doc).
-        Limit 0.9 = documented Maximum Movement Speed 0.9 m/s
-        (https://docs.elephantrobotics.com/docs/myagv_pi23_en/2-ProductFeature/2.1-MachineSpecification.html);
+        Speed 0.2 = vendor-recommended keyboard linear speed (gmapping doc, source).
+        Limit 0.9 = documented Maximum Movement Speed 0.9 m/s (machine specification, limit_source);
         driver clamps to 1.0 (myagv_ros:myagv_odometry/src/myAGV.cpp#L223-L224).
     y:
       speed: 0.2
       limit: 0.9
       unit: m/s
       source: "myagv_ros:myagv_odometry/src/myAGV.cpp#L225-L226"
+      limit_source: "myagv_docs:MYAGV_PI_2023_EN/2-ProductFeature/2.1-MachineSpecification.md#L18"
       policy: >-
         Driver passes linear.y (strafe) and clamps it to [-1.0, 1.0]; vendor teleop
         uses the same linear speed for strafe (myagv_ros:myagv_teleop/scripts/myagv_teleop.py#L138).
         No separate lateral spec; limit taken as the documented 0.9 m/s max
-        movement speed; speed 0.2 mirrors the recommended linear speed.
+        movement speed (limit_source); speed 0.2 mirrors the recommended linear speed
+        (myagv_docs:MYAGV_PI_2023_EN/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.5-Real-time_Mapping_with_Gmapping.md#L69).
     yaw:
       speed: 0.4
       limit: 1.0
       unit: rad/s
-      source: "https://docs.elephantrobotics.com/docs/myagv_pi23_en/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.5-Real-time_Mapping_with_Gmapping.html"
+      source: "myagv_docs:MYAGV_PI_2023_EN/6-SDKDevelopment/6.2-ApplicationBaseROS1/6.2.5-Real-time_Mapping_with_Gmapping.md#L69"
+      limit_source: "myagv_ros:myagv_odometry/src/myAGV.cpp#L227-L228"
       policy: >-
-        Speed 0.4 = vendor-recommended keyboard angular speed (gmapping doc).
+        Speed 0.4 = vendor-recommended keyboard angular speed (gmapping doc, source).
         Limit 1.0 = driver clamp on angular.z
         (myagv_ros:myagv_odometry/src/myAGV.cpp#L227-L228); vendor teleop
         turn_limit default also 1.0 (myagv_ros:myagv_teleop/scripts/myagv_teleop.py#L195).

@@ -157,7 +157,7 @@ def _broken_copy(tmp_path, robot, change) -> Path:
 @pytest.mark.parametrize("change, error", [
     (lambda d: d["model"]["robot_description"].pop("content"), "robot_description.content"),
     (lambda d: d["sensors"]["imus"][0].update(topic="/not_recorded"), "sensors.imus[0] topic"),
-    (lambda d: _old_camera_boot(d), "camera_boot_authority is not part of the schema"),
+    (lambda d: _camera_boot_authority_key(d), "camera_boot_authority is not part of the schema"),
     (lambda d: d.update(camera_boot_authority="approved_community"), "(and not both)"),
     (lambda d: d["boot"]["commands"].append(d["camera_boot"]["commands"][0]),
      "boot.commands holds the camera boot's launch"),
@@ -178,19 +178,50 @@ def _broken_copy(tmp_path, robot, change) -> Path:
     (lambda d: d["sensors"]["lidars"][0].update(intensity={"valid": 10.0}), "intensity needs"),
     (lambda d: d["sensors"]["lidars"][0].pop("intensity"),
      "a ydlidar_ros_driver lidar records its intensity"),
+    (lambda d: d["motions"][0]["watchdog"].update(method="read in the driver"),
+     "labelled 'derived from source, not measured'"),
+    (lambda d: d["motions"][0]["watchdog"].pop("source"), "cites its source lines"),
+    (lambda d: d["motions"][0]["watchdog"].update(basis="estimate"), "basis must be source|measured"),
+    (lambda d: d["motions"][0]["watchdog"].update(basis="measured", present=True, interval_s=None),
+     "interval_s must be a number when present"),
+    (lambda d: d["motions"][0]["watchdog"].pop("date"), "watchdog.date missing"),
+    (lambda d: next(t for t in d["topics"] if t["name"] == "/move_base/status").pop("frame_id"),
+     "records no frame_id"),
+    (lambda d: d["tolerances"].append({"figure": "x", "tolerance": {"absolute": 1.0}, "basis": "estimate"}),
+     "an estimated tolerance gives its reason in notes"),
+    (lambda d: d["topics"][0].update(source="https://github.com/elephantrobotics/myagv_ros/blob/main/x.py#L1"),
+     "is not a pinned URL, a zip-member reference or a recorded source id"),
+    (lambda d: d["topics"][0].update(notes="as https://www.example.com/page says"), "unpinned URL"),
+    (lambda d: d["topics"][0].update(rate="parameter", rate_parameter="/nope"), "only for an optional row"),
+    (lambda d: _product_page(d).update(url="https://www.elephantrobotics.com/en/myagv-2023-pi-en/",
+                                       revision="myagv-2023-pi-en.html"),
+     "a web page with no revision of its own is recorded as the Wayback Machine's raw copy"),
+    (lambda d: _product_page(d).update(revision="20260101000000"),
+     "an archived copy's revision is its snapshot timestamp"),
+    (lambda d: _product_page(d).pop("sha256"), "an archived copy records its sha256"),
+    (lambda d: _product_page(d).pop("retrieved"), "an archived copy records when it was retrieved"),
 ], ids=["no-robot-description-content", "imu-topic-not-recorded", "camera-boot-authority",
         "camera-boot-authority-and-camera-boot", "camera-launch-in-boot",
         "camera-package-in-boot", "camera-launch-file-in-boot", "no-camera-marked",
         "split-boot-row", "no-frame-id", "split-feedback-row", "undeclared-camera-boot",
-        "camera-boot-authority-value", "lidar-intensity-incomplete", "ydlidar-without-intensity"])
+        "camera-boot-authority-value", "lidar-intensity-incomplete", "ydlidar-without-intensity",
+        "watchdog-unlabelled", "watchdog-unsourced", "watchdog-basis", "watchdog-measured-no-interval",
+        "watchdog-no-date", "action-status-no-frame-id", "estimated-tolerance-unexplained", "unpinned-source",
+        "unpinned-url-in-notes", "rate-parameter-on-a-served-row", "live-web-page-source",
+        "archived-copy-revision", "archived-copy-without-digest", "archived-copy-without-date"])
 def test_schema_rejects(tmp_path, change, error):
     errors = schema.validate(_broken_copy(tmp_path, spec_registry.by_id()["myagv"], change))
     assert any(error in msg for msg in errors), errors
 
 
-def _old_camera_boot(d):
-    """The former form alone: camera_boot_authority instead of a camera_boot map (the rows
-    unmarked, as the old records had them)."""
+def _product_page(d):
+    """The myAGV record's archived product page row (a Wayback Machine raw copy)."""
+    return next(s for s in d["sources"] if s["id"] == "myagv_product_page")
+
+
+def _camera_boot_authority_key(d):
+    """A camera_boot_authority key in place of the camera_boot map, with no row marked
+    camera_boot: a form the schema does not have."""
     d.pop("camera_boot")
     d["camera_boot_authority"] = "approved_community"
     for k in ("nodes", "topics", "services", "parameters", "tf"):
@@ -200,9 +231,9 @@ def _old_camera_boot(d):
         c.pop("camera_boot", None)
 
 
-def test_schema_rejects_the_old_camera_boot_key_alone(tmp_path):
+def test_schema_rejects_a_camera_boot_authority_key_alone(tmp_path):
     errors = schema.validate(_broken_copy(tmp_path, spec_registry.by_id()["myagv"],
-                                          _old_camera_boot))
+                                          _camera_boot_authority_key))
     assert [m for m in errors if "camera_boot_authority is not part of the schema" in m
             and "(and not both)" not in m], errors
 
@@ -238,7 +269,8 @@ def test_vendor_names_have_stand_ins():
     (lambda d: d["groups"]["wave"]["frames"][0]["offsets_rad"].update(r_sho_roll=-9.0), "outside the URDF limit"),
     (lambda d: d.update(basis="manufacturer"), "basis: estimate"),
     (lambda d: d.update(smoke_example="no_such_group"), "smoke_example"),
-    # r_sho_pitch forward beyond 0.52 rad drives servo 14 (init 125, flipped) below pulse 0
+    # r_sho_pitch beyond 0.52 rad (the controller's angle: backward, URDF -0.8) drives servo 14
+    # (init 125, flipped) below pulse 0
     (lambda d: d["groups"]["wave"]["frames"][0]["offsets_rad"].update(r_sho_pitch=0.8), "servo pulse range"),
     (lambda d: d["groups"]["nod"]["frames"].pop(), "last frame must be the init pose"),
     (lambda d: d["groups"]["greet"].update(vendor_source="https://github.com/Hiwonder/ainex/blob/main/x.py#L1"),
@@ -255,6 +287,100 @@ def test_action_groups_rejects(tmp_path, change, error):
     change(doc)
     (dst / "action_groups.yml").write_text(yaml.safe_dump(doc, sort_keys=False))
     errors = schema.validate_action_groups(dst / "action_groups.yml")
+    assert any(error in msg for msg in errors), errors
+
+
+def test_ainex_home_is_the_init_pose_on_the_urdf_axes():
+    """The AiNex controller's angles differ in sign from the URDF's on some joints
+    (ros.yml model.joint_directions, SCHEMA.md): the model's `home` keyframe is the boot's
+    init pose on the URDF axes, each angle times its direction -- the shoulder rolls and the
+    head pan among the flipped joints, so the upper arms hang (docs 1.2.2.2) and a positive
+    head pan, the vendor app's left, turns the URDF's -Z head_pan negative."""
+    import xml.etree.ElementTree as ET
+
+    doc = load(spec_registry.by_id()["ainex"])
+    dirs = schema.joint_directions(doc)
+    assert {j for j, d in dirs.items() if d == -1} == {"l_sho_roll", "r_sho_roll", "r_sho_pitch",
+                                                         "head_pan", "r_el_pitch"}
+    init = next(p["value"] for p in doc["parameters"] if p["name"] == "/ainex_controller/init_pose")
+    root = ET.parse(SPECS / "ainex" / "model.xml").getroot()
+    joints = [j.get("name") for j in root.find("worldbody").iter("joint")]
+    key = root.find("keyframe/key[@name='home']")
+    home = dict(zip(joints, [float(v) for v in key.get("qpos").split()][7:]))
+    ctrl = dict(zip([a.get("joint") for a in root.find("actuator")], map(float, key.get("ctrl").split())))
+    assert set(home) == set(init) == set(dirs) == set(ctrl)
+    for j in init:
+        assert home[j] == pytest.approx(dirs[j] * init[j], abs=1e-9) == ctrl[j], j
+    assert home["l_sho_roll"] < -1.2 and home["r_sho_roll"] > 1.2      # upper arms hanging
+
+
+def test_rosmaster_robot_description_is_xacros_output_of_the_urdf():
+    """The X3 boot loads /robot_description as the output of `xacro --inorder` on
+    yahboomcar_X3plus.urdf (bringup.launch L8-L9): the recorded value, robot_description.urdf,
+    is xacro's banner naming the file at the robot's workspace path, then the URDF's own
+    elements re-serialized, then xacro's closing empty line."""
+    import xml.etree.ElementTree as ET
+
+    doc = load(spec_registry.by_id()["rosmaster_x3_plus"])
+    row = next(p for p in doc["parameters"] if p["name"] == "/robot_description")
+    assert row["value"] == {"file": "robot_description.urdf"}
+    text = (SPECS / "rosmaster_x3_plus" / "robot_description.urdf").read_text()
+    lines = text.split("\n")
+    assert lines[0] == '<?xml version="1.0" ?>' and text.endswith("</robot>\n\n")
+    assert lines[2] == ("<!-- |    This document was autogenerated by xacro from "
+                        "/root/yahboomcar_ws/src/yahboomcar_description/urdf/yahboomcar_X3plus.urdf | -->")
+    assert lines[1] == lines[4] == "<!-- " + "=" * 83 + " -->"
+
+    def canon(el):
+        return (el.tag, sorted(el.attrib.items()), (el.text or "").strip(), [canon(c) for c in el])
+
+    urdf = ET.parse(SPECS / "rosmaster_x3_plus" / doc["model"]["urdf"]).getroot()
+    assert canon(ET.fromstring(text)) == canon(urdf)
+
+
+@pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
+def test_files_the_record_serves_are_required_files(robot):
+    """Every file the record serves -- a parameter's `{file: X}` value and the boot's
+    `model.robot_description.content.file` -- is a required file of the robot (robot
+    specification §1, "its required files"): its robot file names it, it is committed (git
+    tracks it, unlike the fetched meshes), and it has the digest the record gives it."""
+    doc = load(robot)
+    content = doc["model"]["robot_description"]["content"]
+    files = {p["value"]["file"] for p in doc["parameters"]
+             if isinstance(p.get("value"), dict) and "file" in p["value"]}
+    if isinstance(content, dict) and "file" in content:
+        files.add(content["file"])
+    text = robot.file.read_text()
+    for name in sorted(files):
+        path = f"robots_specs/{robot.id}/{name}"
+        assert (ROOT / path).is_file(), path
+        assert f"`{path}`" in text, f"{robot.file.name} does not name {path}"
+        r = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=ROOT,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, f"{path} is required but git does not track it: git add it"
+    if isinstance(content, dict) and "file" in content:
+        # the official URDF itself carries its digest as model.urdf_sha256
+        digest = (doc["model"]["urdf_sha256"] if content["file"] == doc["model"]["urdf"]
+                  else content.get("sha256"))
+        assert digest, "model.robot_description.content records the file's sha256"
+        assert sha256(SPECS / robot.id / content["file"]) == digest
+
+
+@pytest.mark.parametrize("change, error", [
+    (lambda rows: rows[0].update(direction=2), "direction must be 1 or -1"),
+    (lambda rows: rows.pop(), "every movable URDF joint once"),
+    (lambda rows: rows[0]["joints"].append("r_knee"), "more than one row"),
+    (lambda rows: rows[0].pop("source"), "cites no source"),
+    (lambda rows: next(r for r in rows if r["basis"] == "estimate").update(notes="the right side"),
+     "an estimated direction says so"),
+    (lambda rows: rows[0].update(source=["https://github.com/Hiwonder/ainex/blob/main/x.yaml#L1"]),
+     "not a recorded source id or a pinned URL"),
+], ids=["not-a-sign", "joint-missing", "joint-twice", "unsourced", "estimate-unlabelled", "unpinned"])
+def test_schema_rejects_bad_joint_directions(tmp_path, change, error):
+    robot = spec_registry.by_id()["ainex"]
+    path = _broken_copy(tmp_path, robot, lambda d: change(d["model"]["joint_directions"]))
+    shutil.copy2(SPECS / "ainex" / "ainex.urdf", path.parent / "ainex.urdf")
+    errors = schema.validate(path)
     assert any(error in msg for msg in errors), errors
 
 
@@ -294,16 +420,42 @@ def test_watchdog_sources_follow_the_command(robot):
 
 
 def test_myagv_mapping_and_navigation_endpoints_are_optional_rows():
-    """The endpoints of the separate mapping and navigation launches, and the usb_cam
-    plugin topics, are recorded as optional rows (myagv.md; robot specification §1)."""
+    """The endpoints of the separate mapping and navigation launches are recorded as optional
+    rows (myagv.md; robot specification §1)."""
     doc = load(spec_registry.by_id()["myagv"])
     topics = {t["name"]: t for t in doc["topics"]}
     for name in ("/move_base/global_costmap/costmap", "/move_base/local_costmap/costmap",
-                 "/move_base/GlobalPlanner/plan", "/move_base/status", "/usb_cam/image_raw/compressed"):
+                 "/move_base/GlobalPlanner/plan", "/move_base/status"):
         assert topics[name].get("optional") is True, name
     params = [p for p in doc["parameters"] if p.get("optional")]
     for prefix in ("/gmapping/", "/amcl/", "/move_base/"):
         assert any(p["name"].startswith(prefix) for p in params), prefix
+
+
+def test_myagv_camera_boot_carries_the_image_transport_plugins_of_the_robot_image():
+    """The robot image ships image_transport_plugins 1.14.0 (source myagv_image), so the camera
+    boot's CameraPublisher carries its compressed, compressedDepth and theora plugins: their
+    rows are the camera boot's and served, not optional (robot specification §1: an optional
+    plugin is one the sources do not show on the robot's own image), at that release's
+    defaults (compressedDepth's png_level 9 in 1.14.0)."""
+    doc = load(spec_registry.by_id()["myagv"])
+    sources = {s["id"]: s for s in doc["sources"]}
+    role = " ".join(sources["image_transport_plugins"]["role"].split())
+    assert "release 1.14.0" in role and "installed on the robot image" in role
+    assert sources["myagv_image"]["sha256"] and sources["myagv_image"]["retrieved"]
+    topics = {t["name"]: t for t in doc["topics"]}
+    services = {s["name"] for s in doc["services"] if not s.get("optional")}
+    params = {p["name"]: p["value"] for p in doc["parameters"] if not p.get("optional")}
+    for plugin in ("compressed", "compressedDepth", "theora"):
+        t = topics[f"/usb_cam/image_raw/{plugin}"]
+        assert not t.get("optional") and t["camera_boot"] is True and t["frame_id"] == "camera_link"
+        assert f"/usb_cam/image_raw/{plugin}/set_parameters" in services
+        assert any(k.startswith(f"/usb_cam/image_raw/{plugin}/") for k in params)
+        for leaf in ("parameter_descriptions", "parameter_updates"):
+            assert not topics[f"/usb_cam/image_raw/{plugin}/{leaf}"].get("optional")
+    assert topics["/usb_cam/image_raw/compressed"]["rate"] == 30
+    assert params["/usb_cam/image_raw/compressedDepth/png_level"] == 9
+    assert params["/usb_cam/image_raw/theora/quality"] == 31
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
@@ -471,7 +623,46 @@ def test_model_conventions(robot):
             assert res == [c["width"], c["height"]], (c["frame_id"], res)
     keys = {model.key(i).name for i in range(model.nkey)}
     assert "home" in keys
+    _check_camera_mounts(mujoco, model, doc)
     _check_actuators(mujoco, model, ros_file(robot).read_text())
+
+
+def _rpy_matrix(roll, pitch, yaw) -> np.ndarray:
+    """URDF fixed-axis roll, pitch, yaw: Rz(yaw) Ry(pitch) Rx(roll)."""
+    cr, sr, cp, sp, cy, sy = (f(a) for a in (roll, pitch, yaw) for f in (math.cos, math.sin))
+    return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+                     [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+                     [-sp, cp * sr, cp * cr]])
+
+
+#: A MuJoCo camera looks along its -z with x right and y up; in the frame a record names it
+#: by, that is (columns) -y, z, -x of a link frame (x forward, z up) or x, -y, -z of an
+#: optical frame (z forward, x right, y down).
+CAMERA_AXES = {"link": np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+               "optical": np.diag([1.0, -1.0, -1.0])}
+
+
+def _check_camera_mounts(mujoco, model, doc) -> None:
+    """SCHEMA.md, MuJoCo model conventions: each camera the interface publishes is at the
+    recorded mount, relative to the mount's parent body at the home pose: position within
+    0.1 mm, orientation within 1e-4 rad."""
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    mujoco.mj_forward(model, data)
+    for c in doc["sensors"]["cameras"]:
+        if c.get("optional"):
+            continue
+        cam, mount = model.camera(c["frame_id"]).id, c["mount"]
+        body = model.body(mount["parent"].lstrip("/")).id
+        parent = data.xmat[body].reshape(3, 3)
+        local = parent.T @ (data.cam_xpos[cam] - data.xpos[body])
+        err = float(np.linalg.norm(local - np.asarray(mount["xyz"], float)))
+        assert err <= 1e-4, f"camera {c['frame_id']} is {err * 1000:.2f} mm from its recorded mount"
+        axes = CAMERA_AXES["optical" if "optical" in c["frame_id"] else "link"]
+        rot = parent.T @ data.cam_xmat[cam].reshape(3, 3) @ axes.T
+        cos = (np.trace(_rpy_matrix(*mount["rpy"]).T @ rot) - 1) / 2
+        ang = math.acos(max(-1.0, min(1.0, cos)))
+        assert ang <= 1e-4, f"camera {c['frame_id']} is turned {ang:.2e} rad from its recorded mount"
 
 
 def _check_actuators(mujoco, model, interface: str) -> None:
@@ -516,6 +707,75 @@ def _check_actuators(mujoco, model, interface: str) -> None:
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
+def test_model_keeps_the_urdf_effort_limits(robot):
+    """Robot specification §1: the imported model preserves the URDF's velocity and effort
+    limits. Each URDF joint with an effort limit carries it as its `actuatorfrcrange`;
+    MuJoCo holds no joint velocity limit, so import.md documents the URDF's velocity and
+    effort limits and what the model does with them."""
+    mujoco = pytest.importorskip("mujoco")
+    doc = load(robot)
+    urdf = ET.parse(ROOT / robot.urdf).getroot()
+    limited = {j.get("name"): j.find("limit") for j in urdf.iter("joint")
+               if j.find("limit") is not None and j.find("limit").get("effort")}
+    if not limited:
+        return
+    model = mujoco.MjModel.from_xml_path(str(SPECS / robot.id / doc["model"]["mjcf"]))
+    for name, lim in limited.items():
+        jid = model.joint(name).id
+        effort = float(lim.get("effort"))
+        assert model.jnt_actfrclimited[jid], f"{name}: no actuatorfrcrange (URDF effort {effort})"
+        assert np.allclose(model.jnt_actfrcrange[jid], [-effort, effort]), \
+            f"{name}: actuatorfrcrange {list(model.jnt_actfrcrange[jid])}, URDF effort {effort}"
+    assert "Velocity and effort limits" in (SPECS / robot.id / "import.md").read_text()
+
+
+#: The AiNex's documented servos (import.md, adaptation 8): stall torque in kg.cm by class;
+#: the elbows, grippers and head are HX-12H, every other joint HX-35H / HX-35HM.
+AINEX_STALL_KGCM = {"servo35": 35, "servo12": 12}
+
+
+def _ainex_servo_class(joint):
+    base = joint[2:] if joint[:2] in ("l_", "r_") else joint
+    return "servo12" if base.startswith(("el_", "head_")) or base == "gripper" else "servo35"
+
+
+def test_ainex_actuators_do_not_exceed_the_documented_servos():
+    """Robot specification §1: conversion must not exceed the robot's documented
+    capabilities. No AiNex position actuator applies more than its servo's documented stall
+    torque (35 kg.cm, 12 kg.cm for the elbows, grippers and head), while each hinge keeps the
+    URDF's 6 N m effort as its own limit (test_model_keeps_the_urdf_effort_limits)."""
+    mujoco = pytest.importorskip("mujoco")
+    robot = spec_registry.by_id()["ainex"]
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "ainex" / load(robot)["model"]["mjcf"]))
+    assert model.nu == 24
+    for i in range(model.nu):
+        joint = model.joint(model.actuator_trnid[i][0]).name
+        stall = AINEX_STALL_KGCM[_ainex_servo_class(joint)] * 0.0980665
+        assert model.actuator_forcelimited[i], joint
+        lo, hi = model.actuator_forcerange[i]
+        assert -stall - 1e-9 <= lo and hi <= stall + 1e-9, \
+            f"{joint}: forcerange [{lo}, {hi}] exceeds the servo's {stall:.4f} N m stall torque"
+
+
+@pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
+def test_model_keeps_the_urdf_joint_dynamics(robot):
+    """Robot specification §1: the pinned manufacturer model is the source of the model's
+    properties. Every URDF joint's <dynamics> is the hinge's damping and (Coulomb) friction
+    loss."""
+    mujoco = pytest.importorskip("mujoco")
+    urdf = ET.parse(ROOT / robot.urdf).getroot()
+    dyn = {j.get("name"): j.find("dynamics") for j in urdf.iter("joint")
+           if j.find("dynamics") is not None}
+    if not dyn:
+        return
+    model = mujoco.MjModel.from_xml_path(str(SPECS / robot.id / load(robot)["model"]["mjcf"]))
+    for name, d in dyn.items():
+        dof = model.jnt_dofadr[model.joint(name).id]
+        assert model.dof_damping[dof] == pytest.approx(float(d.get("damping", 0))), name
+        assert model.dof_frictionloss[dof] == pytest.approx(float(d.get("friction", 0))), name
+
+
+@pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
 def test_model_settles_on_a_floor(robot):
     """The model, dropped onto a plane (arms fixed above it), stays finite for 1 s."""
     mujoco = pytest.importorskip("mujoco")
@@ -546,6 +806,59 @@ def test_required_cameras_are_not_optional(robot):
         assert not topics[c["image_topic"]].get("optional")
 
 
+def test_myagv_camera_sees_none_of_the_robot():
+    """The myAGV's camera looks out of the window in its chassis front face (ros.yml
+    sensors.cameras mount; import.md, Sensors), from where the real camera sees no part of the
+    robot. Robot at home, every visual and collision geom counted: a grid of rays across the
+    model camera's field of view hits none of them (rays meet surfaces from either side, so a
+    lens inside a geom fails too), and a segmentation render from the camera with the near
+    plane at 0.1 mm (nothing clipped) holds no robot pixel."""
+    mujoco = pytest.importorskip("mujoco")
+    doc = load(spec_registry.by_id()["myagv"])
+    (c,) = [c for c in doc["sensors"]["cameras"] if not c.get("optional")]
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "myagv" / doc["model"]["mjcf"]))
+    model.vis.global_.offwidth, model.vis.global_.offheight = c["width"], c["height"]
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    mujoco.mj_forward(model, data)
+    cid = model.camera(c["frame_id"]).id
+    tan_v = math.tan(math.radians(float(model.cam_fovy[cid])) / 2)
+    tan_h = tan_v * c["width"] / c["height"]
+    rot = data.cam_xmat[cid].reshape(3, 3)
+    groups, hit = np.array([1, 1, 1, 1, 0, 0], np.uint8), np.zeros(1, np.int32)
+    struck = set()
+    for u in np.linspace(-tan_h, tan_h, 33):
+        for v in np.linspace(-tan_v, tan_v, 25):
+            ray = rot @ np.array([u, v, -1.0])
+            if mujoco.mj_ray(model, data, data.cam_xpos[cid], ray / np.linalg.norm(ray),
+                             groups, 1, -1, hit) >= 0:
+                struck.add(model.body(model.geom_bodyid[hit[0]]).name)
+    assert not struck, f"rays across the camera's view hit the robot's bodies {sorted(struck)}"
+    try:
+        renderer = mujoco.Renderer(model, height=c["height"], width=c["width"])
+    except Exception as exc:  # no offscreen OpenGL context on this host
+        pytest.skip(f"no offscreen OpenGL context: {exc}")
+    opt = mujoco.MjvOption()
+    opt.geomgroup[:4] = 1  # visual (group 2) and collision (group 3) geoms
+    renderer.enable_segmentation_rendering()
+    renderer.update_scene(data, camera=c["frame_id"], scene_option=opt)
+    for eye in range(2):  # near plane at 0.1 mm, the field of view kept
+        cam = renderer.scene.camera[eye]
+        s = 1e-4 / cam.frustum_near
+        cam.frustum_near *= s
+        cam.frustum_top *= s
+        cam.frustum_bottom *= s
+        cam.frustum_center *= s
+        cam.frustum_width *= s
+    seg = renderer.render()
+    renderer.close()
+    ids, types = seg[..., 0], seg[..., 1]
+    own = (types == int(mujoco.mjtObj.mjOBJ_GEOM)) & (ids >= 0)
+    seen = {f"geom {g} of body {model.body(model.geom_bodyid[g]).name}": int(np.sum(own & (ids == g)))
+            for g in sorted(set(ids[own].tolist()))}
+    assert not seen, f"the camera sees the robot (pixels): {seen}"
+
+
 def test_rebot_wrist_camera_is_the_d405_of_seeeds_guide():
     """The B601-RS camera rows are the RealSense D405 of Seeed's grasping guide, from an
     approved community camera boot: global names under /camera/camera, 640x360 at 30 Hz, the
@@ -555,16 +868,18 @@ def test_rebot_wrist_camera_is_the_d405_of_seeeds_guide():
     assert any("realsense2_camera rs_launch.py" in c for c in doc["camera_boot"]["commands"])
     assert not any("realsense2_camera" in c for c in doc["boot"]["commands"])
     cams = {c["id"]: c for c in doc["sensors"]["cameras"] if not c.get("optional")}
-    assert set(cams) == {"d405_color", "d405_depth"}
+    assert set(cams) == {"d405_color", "d405_depth", "d405_depth_rect"}
     assert all(c["camera_boot"] is True for c in cams.values())
-    want = {"d405_color": ("/camera/camera/color/image_raw", "rgb8"),
-            "d405_depth": ("/camera/camera/aligned_depth_to_color/image_raw", "16UC1")}
-    for cid, (topic, enc) in want.items():
+    want = {"d405_color": ("/camera/camera/color/image_raw", "rgb8", "camera_color_optical_frame"),
+            "d405_depth": ("/camera/camera/aligned_depth_to_color/image_raw", "16UC1",
+                           "camera_color_optical_frame"),
+            "d405_depth_rect": ("/camera/camera/depth/image_rect_raw", "16UC1", "camera_depth_optical_frame")}
+    for cid, (topic, enc, frame) in want.items():
         c = cams[cid]
         assert (c["image_topic"], c["encoding"]) == (topic, enc)
         assert c["info_topic"] == topic.rsplit("/", 1)[0] + "/camera_info"
         assert (c["width"], c["height"], c["rate"]) == (640, 360, 30)
-        assert c["frame_id"] == "camera_color_optical_frame"
+        assert c["frame_id"] == frame
         assert c["mount"]["parent"] == "gripper_end"
         assert c["intrinsics"]["basis"] == "estimate"
     nodes = {n["name"] for n in doc["nodes"] if not n.get("optional")}
@@ -572,8 +887,170 @@ def test_rebot_wrist_camera_is_the_d405_of_seeeds_guide():
     assert not [t for t in doc["topics"] if t["name"].startswith("/camera/")
                 and not t["name"].startswith("/camera/camera/")]
     tf = {(r["parent"], r["child"]) for r in doc["tf"]}
-    assert {("gripper_end", "camera_link"), ("camera_link", "camera_color_frame"),
-            ("camera_color_frame", "camera_color_optical_frame")} <= tf
+    assert {("camera_link", "camera_color_frame"), ("camera_color_frame", "camera_color_optical_frame"),
+            ("camera_link", "camera_depth_frame"), ("camera_depth_frame", "camera_depth_optical_frame")} <= tf
+    # neither boot publishes the wrist mount: camera_link is the root of the camera's own frames
+    # (the mount is the cameras' recorded `mount` only)
+    assert not [p for p, c in tf if c == "camera_link"]
+    assert not any("static_transform_publisher" in c for c in doc["camera_boot"]["commands"])
+
+
+#: rs_launch.py options (realsense-ros 9a11121) that are off at the reBot camera boot's arguments
+#: and would add endpoints: an optional row of that camera boot must name one of them.
+REBOT_OFF_LAUNCH_OPTIONS = {
+    "pointcloud.enable", "enable_infra", "enable_infra1", "enable_infra2", "enable_rgbd", "enable_sync",
+    "enable_gyro", "enable_accel", "enable_motion", "diagnostics_period", "tf_publish_rate", "enable_safety",
+    "enable_labeled_point_cloud", "enable_occupancy", "colorizer.enable", "decimation_filter.enable",
+    "rotation_filter.enable", "spatial_filter.enable", "temporal_filter.enable", "disparity_filter.enable",
+    "hole_filling_filter.enable", "hdr_merge.enable", "initial_reset", "rosbag_filename",
+}
+
+
+#: Every command input of each record: the recorded `in` topics, services and actions that
+#: move or power a motor, servo, joint or wheel, the gamepads' rumble motors, the lidars' spin
+#: motors and the X3 camera's fan included (lights, buzzers, displays and camera settings are
+#: not actuation).
+COMMAND_INPUTS = {
+    "myagv": {"/cmd_vel", "/start_scan", "/stop_scan"},
+    "ainex": {
+        "/walking/command", "/walking/set_param", "/app/set_action", "/head_pan_controller/command",
+        "/head_tilt_controller/command", "/app/set_walking_param", "/walking/init_pose", "/app/enter",
+        "/app/set_running", "/app/set_target_color", "/ros_robot_controller/bus_servo/set_position",
+        "/ros_robot_controller/bus_servo/set_state", "/ros_robot_controller/pwm_servo/set_state",
+        "/ros_robot_controller/set_motor", "/ros_robot_controller/set_motor_duty", "/joy/set_feedback"},
+    "rebot_b601_rs": {
+        "/rebotarm/follow_joint_trajectory", "/rebotarm/gripper/command", "/rebotarm/move_to_pose",
+        "/rebotarm/move_to_pose_ik", "/rebotarm/enable", "/rebotarm/disable", "/rebotarm/safe_home",
+        "/rebotarm/gravity_compensation/start", "/rebotarm/gravity_compensation/stop", "/rebotarm/set_zero",
+        "/rebotarm/gripper/set", "/rebotarm/gripper/open", "/rebotarm/gripper/close",
+        "/rebotarm/gripper/cmd/mit", "/rebotarm/gripper/cmd/pos_vel",
+        *(f"/rebotarm/joints/joint{i}/cmd/{k}" for i in range(1, 7) for k in ("mit", "pos_vel"))},
+    "rosmaster_x3_plus": {"/cmd_vel", "/TargetAngle", "/driver_node/set_parameters", "/joy/set_feedback",
+                          "/start_scan", "/stop_scan", "/camera/set_fan_work_mode"},
+}
+
+
+@pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
+def test_every_command_input_records_units_limits_and_watchdog(robot):
+    """Robot specification §1: each command's units and limits, and whether it has a watchdog
+    or timeout. Every command input is a motion's command (motions[], with its fields and
+    watchdog) or carries its own `command` with fields and a watchdog (SCHEMA.md, Command
+    inputs); no other row carries one."""
+    doc = load(robot)
+    rows = {r["name"]: r for k in ("topics", "services", "actions") for r in doc.get(k) or []}
+    in_motions = schema.motion_endpoints(doc)
+    want = COMMAND_INPUTS[robot.id]
+    assert want <= set(rows), sorted(want - set(rows))
+    for name in sorted(want):
+        row = rows[name]
+        assert not row.get("optional"), name
+        if name in in_motions:
+            continue
+        cmd = row.get("command")
+        assert cmd, f"{name}: a command input records its units, limits and watchdog"
+        assert isinstance(cmd.get("fields"), list) and isinstance(cmd.get("watchdog"), dict), name
+    extra = sorted(n for n, r in rows.items() if "command" in r and n not in want)
+    assert not extra, f"rows with a command block that are not command inputs: {extra}"
+
+
+@pytest.mark.parametrize("change, error", [
+    (lambda r: r["command"]["fields"][0].pop("unit"), "needs field, unit, min, max and source"),
+    (lambda r: r["command"]["fields"][0].update(min=None, max=None, notes=None), "says so in its notes"),
+    (lambda r: r["command"]["watchdog"].update(method="no timer"), "labelled 'derived from source, not measured'"),
+    (lambda r: r["command"].pop("watchdog"), "watchdog missing"),
+], ids=["field-unit", "unbounded-unexplained", "watchdog-unlabelled", "no-watchdog"])
+def test_schema_rejects_bad_command_inputs(tmp_path, change, error):
+    def broken(d):
+        change(next(r for r in d["topics"] if r["name"] == "/ros_robot_controller/set_motor"))
+    errors = schema.validate(_broken_copy(tmp_path, spec_registry.by_id()["ainex"], broken))
+    assert any(error in msg for msg in errors), errors
+
+
+#: The 80 `configurable_parameters` of realsense2_camera/launch/rs_launch.py at realsense-ros
+#: 9a11121700cb4780e273e34141f6402fe184321d, which the launch passes to the node as parameters.
+RS_LAUNCH_ARGUMENTS = """
+camera_name camera_namespace serial_no usb_port_id device_type config_file json_file_path
+initial_reset accelerate_gpu_with_glsl rosbag_filename rosbag_loop log_level output enable_color
+rgb_camera.color_profile rgb_camera.color_format rgb_camera.enable_auto_exposure enable_depth
+enable_infra enable_infra1 enable_infra2 depth_module.depth_profile depth_module.depth_format
+depth_module.infra_profile depth_module.infra_format depth_module.infra1_format
+depth_module.infra2_format depth_module.color_profile depth_module.color_format
+depth_module.exposure depth_module.gain depth_module.hdr_enabled
+depth_module.enable_auto_exposure depth_module.exposure.1 depth_module.gain.1
+depth_module.exposure.2 depth_module.gain.2 enable_sync depth_module.inter_cam_sync_mode
+enable_rgbd enable_gyro enable_accel enable_motion gyro_fps accel_fps motion_fps
+unite_imu_method clip_distance occupancy_max_range angular_velocity_cov linear_accel_cov
+diagnostics_period publish_tf tf_publish_rate pointcloud.enable pointcloud.stream_filter
+pointcloud.stream_index_filter pointcloud.ordered_pc pointcloud.allow_no_texture_points
+align_depth.enable colorizer.enable decimation_filter.enable rotation_filter.enable
+rotation_filter.rotation spatial_filter.enable temporal_filter.enable disparity_filter.enable
+hole_filling_filter.enable hdr_merge.enable wait_for_device_timeout reconnect_timeout
+base_frame_id tf_prefix decimation_filter.filter_magnitude enable_safety
+safety_camera.safety_mode enable_labeled_point_cloud
+depth_mapping_camera.labeled_point_cloud_profile enable_occupancy
+depth_mapping_camera.occupancy_profile
+""".split()
+
+
+def test_rebot_camera_node_parameters_account_for_every_launch_argument():
+    """Robot specification §1 (every parameter): each rs_launch.py argument is either a recorded
+    parameter of /camera/camera or named in the node's notes as one the node does not declare on
+    the D405, and the node declares none of the recorded ones twice. The launch arguments the node
+    declares are served; an optional parameter row is one an off option adds (checked by
+    test_rebot_optional_camera_boot_rows_name_an_option_that_is_off)."""
+    doc = load(spec_registry.by_id()["rebot_b601_rs"])
+    assert len(RS_LAUNCH_ARGUMENTS) == 80
+    params = [p["name"] for p in doc["parameters"] if p.get("node") == "/camera/camera"]
+    assert len(params) == len(set(params))
+    notes = next(n for n in doc["nodes"] if n["name"] == "/camera/camera")["notes"]
+    undeclared = [a for a in RS_LAUNCH_ARGUMENTS if a not in params]
+    unexplained = [a for a in undeclared if not re.search(rf"(?<![\w.]){re.escape(a)}(?![\w.])", notes)]
+    assert not unexplained, f"rs_launch.py arguments neither recorded nor explained: {unexplained}"
+    rows = [p for p in doc["parameters"] if p.get("node") == "/camera/camera"]
+    assert all(p.get("camera_boot") for p in rows)
+    assert not [p["name"] for p in rows if p.get("optional") and p["name"] in RS_LAUNCH_ARGUMENTS]
+
+
+def test_rebot_optional_camera_boot_rows_name_an_option_that_is_off():
+    """Robot specification §1: the camera boot's rows are served like the authoritative boot's;
+    one that exists only when an option of the camera boot's own launch is set is `optional`,
+    and its notes name that rs_launch.py option, which the recorded command leaves off."""
+    doc = load(spec_registry.by_id()["rebot_b601_rs"])
+    command = " ".join(doc["camera_boot"]["commands"])
+    rows = [(kind, row) for kind in ("nodes", "topics", "services", "actions", "parameters", "tf")
+            for row in doc.get(kind) or []] + [("cameras", c) for c in doc["sensors"]["cameras"]]
+    for kind, row in rows:
+        if not (row.get("camera_boot") and row.get("optional")):
+            continue
+        what = row.get("name") or row.get("id") or f"{row.get('parent')} -> {row.get('child')}"
+        text = " ".join(str(row.get(k) or "") for k in ("notes", "hardware"))
+        named = {o for o in REBOT_OFF_LAUNCH_OPTIONS if re.search(rf"(?<![\w.]){re.escape(o)}(?![\w.])", text)}
+        assert named, f"{kind} {what}: an optional camera-boot row names the rs_launch.py option it needs"
+        assert not any(f"{o}:=" in command for o in named), f"{kind} {what}: the camera boot sets {named}"
+
+
+def test_rebot_parameter_descriptors_are_the_declared_ones():
+    """Every reBot parameter records the descriptor its node declares (SCHEMA.md, parameters): rclcpp's
+    QoS overrides are read-only, every realsense setParam parameter is dynamically typed, the D405's
+    Stereo Module options carry the ranges librealsense's D405 description gives (labelled estimates)
+    and the processing blocks' ranges come from librealsense's source."""
+    doc = load(spec_registry.by_id()["rebot_b601_rs"])
+    rows = {(p["node"], p["name"]): p["descriptor"] for p in doc["parameters"]}
+    assert all(d["read_only"] == n.startswith("qos_overrides.") for (_, n), d in rows.items())
+    cam = {n: d for (node, n), d in rows.items() if node == "/camera/camera"}
+    static = {"serial_no", "usb_port_id", "device_type", "wait_for_device_timeout", "reconnect_timeout",
+              "rosbag_filename", "initial_reset", "diagnostic_updater.period", "diagnostic_updater.use_fqn"}
+    assert all(d["dynamic_typing"] != (n in static or n.endswith(".enable_pub_plugins")) for n, d in cam.items())
+    assert cam["depth_module.exposure"]["integer_range"] == {"from_value": 1, "to_value": 165000, "step": 1}
+    assert cam["depth_module.exposure"]["basis"] == "estimate"
+    assert cam["unite_imu_method"]["integer_range"] == {"from_value": 0, "to_value": 2, "step": 0}
+    assert cam["decimation_filter.filter_magnitude"]["integer_range"]["to_value"] == 8
+    assert "basis" not in cam["decimation_filter.filter_magnitude"]
+    for n, d in cam.items():
+        if d.get("basis") == "estimate":
+            assert any("unit-tests/dds/d405.py" in s for s in d["source"]), n
+    ctl = {n: d for (node, n), d in rows.items() if node == "/reBotArmController"}
+    assert ctl and all(not d["dynamic_typing"] and "integer_range" not in d for d in ctl.values())
 
 
 def test_rosmaster_arm_camera_is_the_usb_cam_of_yahboom_s_camera_launch():
@@ -722,6 +1199,11 @@ def test_visuals_are_official_visual_meshes(robot):
         base = re.sub(r"(\.m\d+\.obj|\.part\d+\.stl)$", "", base)
         assert base not in only_col, f"visual geom uses collision-only mesh {f}"
         assert "/collision/" not in f, f"visual geom uses a collision mesh file {f}"
+    mujoco = pytest.importorskip("mujoco")
+    model = mujoco.MjModel.from_xml_path(str(SPECS / robot.id / doc["model"]["mjcf"]))
+    shapes = [model.body(model.geom_bodyid[g]).name for g in range(model.ngeom)
+              if model.geom_group[g] == 2 and model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH]
+    assert not shapes, f"visual geoms that show no official mesh, on bodies {sorted(set(shapes))}"
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
@@ -777,7 +1259,7 @@ def _stage(src: Path, dst: Path) -> None:
 #: Generators that print the model instead of writing model.xml.
 TO_STDOUT = {"myagv"}
 #: Third-party modules a generator needs beyond the standard library.
-GENERATOR_NEEDS = {"rosmaster_x3_plus": ("mujoco",)}
+GENERATOR_NEEDS = {"rosmaster_x3_plus": ("mujoco",), "ainex": ("yaml",)}
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)

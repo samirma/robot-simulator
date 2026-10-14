@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import binascii
 import dataclasses
+import math
 import threading
 import time
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
@@ -63,6 +64,12 @@ def depth_to_rgb(values: np.ndarray, unit_m: float, range_m: Tuple[float, float]
     out = lut[np.floor(t * 255.0 + 0.5).astype(np.intp)]
     out[values == 0] = NO_DEPTH_RGB
     return out
+
+
+#: The note an infrared camera's card carries (console spec §2.3): how its grey levels are drawn. The page's
+#: irLegend() (``console.js``) shows the same text.
+IR_NOTE = ("infrared · each frame stretched from its darkest (black) to its brightest (white) value; a flat frame "
+           "(one value) is all black")
 
 
 def stretch(values: np.ndarray, low: float, high: float) -> np.ndarray:
@@ -217,6 +224,10 @@ CLOCK_DOMAIN_RTT_S = 0.3
 DEFAULT_THROTTLE_MS = 100
 #: Console policy: a stream not tied to a target is a preview, at most 2 frames per second, one at a time.
 UNTIED_THROTTLE_MS = 500
+#: Bytes per pixel of the supported raw encodings (4:2:2 packed: 2), as the page's BPP: a stream's nominal load.
+BPP = {"rgb8": 3, "bgr8": 3, "8uc3": 3, "rgba8": 4, "bgra8": 4, "mono8": 1, "8uc1": 1, "mono16": 2, "16uc1": 2,
+       "yuv422": 2, "uyvy": 2, "yuv422_yuy2": 2, "yuyv": 2}
+NOMINAL_PX = 640 * 480
 
 
 def live_bound_s(throttle_ms: int) -> float:
@@ -417,6 +428,7 @@ class StreamSpec:
     throttle_ms: int = DEFAULT_THROTTLE_MS   # rosbridge throttle_rate: the most frames per second sent
     on_demand: bool = False   # a preview not tied to a target: subscribed only on request (the page's user)
     silent_note: str = ""     # an advertised stream that may never deliver: explained, not alarmed
+    caption: str = ""         # the profile camera's short caption, shown on its card (e.g. how it is registered)
 
 
 class CameraStream:
@@ -451,11 +463,27 @@ class CameraStream:
         self.arrived_at: Optional[float] = None  # when the newest message arrived, shown yet or not (congestion R3)
         self._prev = WAITING                     # the state last judged
         self._recheck: Optional[float] = None    # arrival of the first late-looking frame not yet re-checked
+        self.stopped = False                     # stopped by the operator (CameraSet.toggle)
+        self.refused = ""                        # why the operator's start was refused, until it is started
+        self.last_bytes: Optional[int] = None    # the newest message's size as base64 JSON (its data + 300 B)
 
     def offer(self, msg: dict) -> None:
+        data = msg.get("data") if isinstance(msg, dict) else None
         with self._lock:
             self._pending = msg
             self._pending_at = self._clock()
+            if isinstance(data, str):
+                self.last_bytes = len(data) + 300
+
+    def load_mbps(self) -> float:
+        """The stream's link load (console spec §2.3): its message size (measured, or before its first frame a
+        640x480 frame of its first encoding as base64 JSON, a compressed one taken as a tenth of rgb8) times its rate
+        cap, as the page's streamMbps."""
+        enc = str((self.spec.encodings or ("rgb8",))[0]).lower()
+        compressed = self.spec.type.replace("/msg/", "/") == "sensor_msgs/CompressedImage"
+        raw = NOMINAL_PX * 3 / 10 if compressed else NOMINAL_PX * BPP.get(enc, 3)
+        size = self.last_bytes or (math.ceil(raw * 4 / 3) + 300)
+        return size * 8 * (1000.0 / self.spec.throttle_ms) / 1e6
 
     def poll(self) -> None:
         with self._lock:
@@ -536,6 +564,9 @@ class CameraStream:
                 f". {self.spec.missing_note}" if self.spec.missing_note else "")
         if self.paused:
             return PAUSED, f"paused: {self.paused}"
+        if self.sid is None and (self.stopped or self.refused):   # no age shown on a stopped stream
+            return OFF, self.refused or ("off: stopped by the operator, started again on request"
+                                         + ("; the last image is not live" if self.frame_at is not None else ""))
         self._promote()                         # a held frame confirmed since the last look is shown now
         if self.unsupported:
             return UNSUPPORTED, f"unsupported: {self.error}"
@@ -624,6 +655,7 @@ class CameraSet:
             # a fresh start: an earlier frame (paused, stopped) is not judged as this stream's current one
             s.started, s._lags, s.frame_at, s.last_stamp, s.last_arrival = s._clock(), [], None, None, None
             s._held, s.needs_sync, s.arrived_at, s._recheck = None, False, None, None
+            s.stopped, s.refused = False, ""
             s.sid = self.rb.subscribe(s.spec.topic, s.spec.type, s.offer, throttle_rate=s.spec.throttle_ms,
                                       queue_length=1)
 
@@ -634,8 +666,44 @@ class CameraSet:
             self.rb.unsubscribe(s.sid)
             s.sid = None
 
+    def toggle(self, topic: str, budget_mbps: Optional[float] = None) -> str:
+        """The operator stops a running stream of the target or starts a stopped one again (console spec §2.3: each
+        card can stop its stream and start it again); returns what happened. As on the page, a start is refused while
+        the cameras are paused on congestion, and when it would take the cameras over the profile's link budget
+        (``budget_mbps``), with the numbers; a stream not tied to a target stays off (teleop shows them off)."""
+        s = self.streams[topic]
+        if s.missing:
+            return f"{topic}: not on the wire, nothing to start"
+        if not s.spec.tied:
+            return f"{topic}: not tied to a target, so shown off (the view page previews it on request)"
+        if s.sid:
+            self.stop(topic)
+            s.stopped = True
+            return f"{topic}: stopped"
+        if self.paused:
+            s.refused = "Not started: the cameras are paused (the link is congested); resume them first."
+            return f"{topic}: {s.refused}"
+        s.refused = self.budget_refusal(topic, budget_mbps)
+        if s.refused:
+            return f"{topic}: {s.refused}"
+        self.start(topic)
+        return f"{topic}: started"
+
+    def budget_refusal(self, topic: str, budget_mbps: Optional[float]) -> str:
+        """Why starting ``topic`` would take the cameras over the link budget (console spec §2.3), or ""."""
+        if not budget_mbps:
+            return ""
+        used = sum(x.load_mbps() for t, x in self.streams.items() if t != topic and x.sid)
+        add = self.streams[topic].load_mbps()
+        if used + add <= budget_mbps:
+            return ""
+        return (f"Not started: with it the cameras would take about {used + add:.0f} Mbit/s, over this robot's link "
+                f"budget of {budget_mbps:g} Mbit/s ({used:.0f} in use, this stream about {add:.0f}). Stop another "
+                f"stream first.")
+
     def congestion(self, now: Optional[float] = None) -> str:
-        """Why the link is congested (rules R1-R3), or ""."""
+        """Why the link is congested, or "": the rule that fired (R1-R3), with its numbers (console spec §2.3). The
+        page's congestion() words each rule the same way."""
         c = self.clock
         if c is None or self.paused:
             return ""
@@ -645,30 +713,36 @@ class CameraSet:
             if (s.sid and rtt is not None and rtt >= CLOCK_DOMAIN_RTT_S
                     and s.lag_span() >= CLOCK_DOMAIN_SPAN_S * 0.8 and s.steady_offset() is None
                     and s.state(now) == LAGGING):
-                return (f"frames on {s.spec.topic} arrive late while the robot's time answer took {rtt:.2f} s "
-                        f"(at least {CLOCK_DOMAIN_RTT_S:g} s): {s.status_text(now)}")
+                return (f"R1: frames on {s.spec.topic} arrive late while the robot's time answer took {rtt:.2f} s "
+                        f"(at least {CLOCK_DOMAIN_RTT_S:g} s), their lags spanning {s.lag_span():.1f} s (over "
+                        f"{CLOCK_DOMAIN_SPAN_S * 0.8:g} s) with no steady offset: {s.status_text(now)}")
         if rtt is not None and rtt > CONGESTED_RTT_S and c.last_rtt_at is not None \
                 and now - c.last_rtt_at <= CONGESTED_WINDOW_S:            # R2
-            return f"the robot's time answer took {rtt:.1f} s (the link is backing up)"
+            return (f"R2: the robot's time answer took {rtt:.1f} s (over {CONGESTED_RTT_S:g} s, answered within the "
+                    f"last {CONGESTED_WINDOW_S:g} s): the link is backing up")
         arriving = any(s.sid and s.arrived_at is not None and now - s.arrived_at < 1.0 for s in self.streams.values())
         unanswered = c.unanswered_for(now) > CLOCK_ANSWER_S
         gave_up = c.last_timeout is not None and now - c.last_timeout <= CLOCK_ANSWER_S
         if arriving and (unanswered or gave_up):                      # R3
-            return f"the robot's time answer is over {CLOCK_ANSWER_S:g} s late while frames keep arriving"
+            return (f"R3: the robot's time answer is over {CLOCK_ANSWER_S:g} s late while frames keep arriving "
+                    f"(the last within 1 s)")
         return ""
 
     def pause(self, reason: str) -> None:
+        """Unsubscribe every running stream until ``resume`` (a stream the operator stopped stays off)."""
         self._resume = [t for t, s in self.streams.items() if s.sid]
         for t in self._resume:
             self.stop(t)
         self.paused = reason
-        for s in self.streams.values():
-            s.paused, s._held, s.needs_sync = reason, None, False
+        for t, s in self.streams.items():
+            s._held, s.needs_sync, s.refused = None, False, ""     # an earlier refusal no longer applies
+            if t in self._resume:
+                s.paused = reason
 
     def resume(self) -> None:
         self.paused = ""
         for s in self.streams.values():
-            s.paused = ""
+            s.paused, s.refused = "", ""         # refusals made while paused are void now
         if self.clock is not None:
             self.clock.last_rtt = self.clock.last_timeout = None
         for t in self._resume:
@@ -700,7 +774,8 @@ def target_specs(target) -> list:
     return [StreamSpec(topic=target.wire(c.topic), type=c.type, stale_after_s=c.stale_after_s,
                        encodings=c.encodings or None, tied=True, optional=c.optional,
                        depth=(c.unit_m, c.range_m) if c.kind == "depth" else None, ir=c.kind == "ir",
-                       missing_note=c.missing_note, throttle_ms=c.throttle_ms(), silent_note=c.silent_note)
+                       missing_note=c.missing_note, throttle_ms=c.throttle_ms(), silent_note=c.silent_note,
+                       caption=c.caption)
             for c in target.profile.cameras]
 
 

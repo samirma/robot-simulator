@@ -26,9 +26,9 @@ casting, so they need nothing an engine knows that the other does not:
   spot whose trial compile fails.
   Every requirement below but travel still holds at the spot taken, with clearance judged
   on the robot's own collision geometry (not on boxes around it or its parts) and
-  non-interpenetration also measured for the parts welded to the world (a fixed base,
-  the staged plate), which make no contacts with fixed geometry; a staged object must
-  stand on the surface without intersecting anything.
+  non-interpenetration also measured for the parts welded to the world (a fixed base),
+  which make no contacts with fixed geometry; a staged object -- every body of its
+  engine model -- must stand on the surface without intersecting anything.
 * **Any other placement** is a spot and heading tried in a deterministic order -- most
   clearance first; headings facing the longest run of open surface first -- until every
   applicable requirement holds:
@@ -46,6 +46,15 @@ casting, so they need nothing an engine knows that the other does not:
     is furniture);
   - non-interpenetration: the robot compiled into the world at that pose (with its
     staging) has no contact deeper than 1 mm with anything but its support.
+  The search is bounded: the free spots are tried by their clearance to the nearest
+  obstacle, most first, only the first MAX_SPOTS (400); at each spot the HEADINGS_TRIED (8)
+  of its HEADINGS (16, multiples of 22.5 deg) facing the longest run of open surface; and
+  it ends at the MAX_TRIALS-th (6th) spot and heading on the floor (the
+  MAX_WORKTOP_TRIALS-th, 40th, on the worktop) that is supported, has its travel and is
+  camera-clear but where the robot fails the requirements: something stands inside its
+  footprint, or (on the worktop) inside the box of one of its parts -- no trial compile is
+  spent on those -- or its trial compile fails non-interpenetration. Finding no spot within
+  these bounds, the spawn is refused.
   The result depends only on the scene, the placement, the robot id and the world as it
   is (the robots already present, where the loose objects are). If nothing satisfies
   every requirement, the spawn is refused with a diagnostic naming what failed.
@@ -75,15 +84,21 @@ CAMERA_CLEARANCE = 0.8
 CAMERA_GRID = (7, 5)
 TRAVEL = {"forward": 0.5, "back": 0.25, "left": 0.25, "right": 0.25}
 PENETRATION = 0.001
-MAX_SPOTS = 400
-MAX_TRIALS = 6
+# The floor search, and a mobile robot's search on the worktop, are bounded (spec §2.3):
+MAX_SPOTS = 400                # the free spots tried, by clearance, most first
+HEADINGS = 16                  # a spot's headings: multiples of 22.5 deg ...
+HEADINGS_TRIED = 8             # ... of which the 8 facing the longest run of open surface
+MAX_TRIALS = 6                 # the search ends at the 6th spot and heading on the floor
+                               # that is supported, has its travel and is camera-clear but
+                               # where the robot fails (MAX_WORKTOP_TRIALS on the worktop)
 # The worktop searches are bounded (spec §2.2, §2.3): a trial compile costs about 0.1 s
 # (0.5 s with a robot) on ithor:1, whose survey ranks 217 spots on the worktop, and about
 # 1.3 s (a few seconds) on robocasa:1-1, with 88.
 STAGING_SPOTS = 40             # the survey's spots tried for the scene's worktop objects
 MAX_WORKTOP_SPOTS = 600        # the survey's spots tried for a worktop robot
-MAX_WORKTOP_TRIALS = 40        # trial compiles on the worktop: a worktop robot's (with its
-                               # staging, if any), and a mobile robot's there as well
+MAX_WORKTOP_TRIALS = 40        # supported, camera-clear spots on the worktop where the robot
+                               # does not fit: a worktop robot's (each a trial compile, with
+                               # its staging, if any), and a mobile robot's there as well
 
 
 class Refused(RuntimeError):
@@ -572,12 +587,15 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
     with world.lock:
         support_names = {mujoco.mj_id2name(world.model, mujoco.mjtObj.mjOBJ_GEOM, g)
                          for g in support_geoms}
-    staged = {}
+    # every body of each staged object (its body and the engine model's bodies inside it,
+    # where its collision geometry is) -> the object's name; `tops`: each object's own body
+    staged, tops = {}, {}
     if staging is not None:
+        staged = worktop_objects.staged_bodies(m)
         for name, body in worktop_objects.BODIES.items():
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
             if b >= 0:
-                staged[b] = name
+                tops[b] = name
     gname = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or f"geom {g}"
     found = []
     for c in range(d.ncon):
@@ -594,11 +612,11 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
                                           and abs(con.frame[2]) > 0.9):
                 continue  # intended support contact
             found.append(f"{oname} by {-con.dist * 1000:.1f} mm")
-        elif (b1 in staged or b2 in staged) and b1 != b2:
+        elif (b1 in staged or b2 in staged) and staged.get(b1) != staged.get(b2):
             s, other = (b1, g2) if b1 in staged else (b2, g1)
             found.append(f"staged {staged[s]} into {gname(other)} by {-con.dist * 1000:.1f} mm")
-    # Bodies welded to the world -- a fixed arm's base, the staged plate -- make no
-    # contacts with the scene's fixed geometry, so their overlaps are measured directly.
+    # Bodies welded to the world -- a fixed arm's base -- make no contacts with the scene's
+    # fixed geometry, so their overlaps are measured directly.
     coll = (m.geom_contype != 0) | (m.geom_conaffinity != 0)
     welded = [g for g in range(m.ngeom) if coll[g] and m.body_weldid[m.geom_bodyid[g]] == 0
               and (m.geom_bodyid[g] in own or m.geom_bodyid[g] in staged)]
@@ -630,7 +648,7 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
                 accept[g] = False
         down = np.array([0.0, 0.0, -1.0])
         caster = RayCaster(m, d, accept)
-        for b, name in staged.items():
+        for b, name in tops.items():
             dist, g = caster.cast(d.xpos[b], down)
             top = d.xpos[b][2] - dist if g >= 0 else -np.inf
             if abs(top - surface_z) > STAGED_SUPPORT_TOL:
@@ -783,8 +801,8 @@ def _place_on_spots_at(world, surfaces, ctx, rm, shape, spots, inst_prefix, fixe
                   f"heading {math.degrees(yaw):.1f} deg ({spot.why}); "
                   + (f"the scene's {len(worktop_objects.OBJECTS)} worktop objects are there"
                      if fixed is not None else
-                     f"staged {len(worktop_objects.OBJECTS)} objects, cleared "
-                     f"{', '.join(cleared) if cleared else 'nothing'}"
+                     f"the scene's {len(worktop_objects.OBJECTS)} worktop objects staged "
+                     f"around it, cleared for it: {', '.join(cleared) if cleared else 'nothing'}"
                      if displace is not None else
                      "the scene has no worktop objects: none staged, nothing cleared"))
         return Placement(xyz, yaw, "worktop", z, tuple(sorted(support)), report=[report],
@@ -900,13 +918,12 @@ def _place(world, surfaces, rm, placement, mobile, inst_prefix, spots=None) -> P
     body_pts_local = _rect_points(foot_lo, foot_hi)
     body_aabbs = mjutil.geom_aabbs(ctx.model, ctx.data) if placement == "worktop" else None
     body_coll = _collidable(ctx.model) if placement == "worktop" else None
-    # a worktop crowded with the scene's objects needs more trial compiles than the floor
+    # a worktop crowded with the scene's objects is given more spots that fail than the floor
     max_trials = MAX_WORKTOP_TRIALS if placement == "worktop" else MAX_TRIALS
     # travel is guaranteed on the floor only: on the worktop a mobile robot is placed on
     # a clear, supported spot, whatever room the top leaves it to move in
     check_travel = mobile and placement == "floor"
     travel_local = _travel_points(shape, shape.radius) if check_travel else None
-    min_needed = (math.hypot(*(foot_hi - foot_lo)) / 2) if not mobile else shape.radius
 
     reasons: dict[str, int] = {}
     first_detail: dict[str, str] = {}
@@ -915,50 +932,55 @@ def _place(world, surfaces, rm, placement, mobile, inst_prefix, spots=None) -> P
         reasons[kind] = reasons.get(kind, 0) + 1
         first_detail.setdefault(kind, detail)
 
+    # `trials` counts the spots and headings that are supported, have their travel and are
+    # camera-clear but where the robot does not fit (spec §2.3): those with something inside
+    # the footprint, or inside a part's box, as well as those whose trial compile fails
     trials = 0
-    headings = [k * math.pi / 8 for k in range(16)]
+    headings = [k * 2 * math.pi / HEADINGS for k in range(HEADINGS)]
     for k in order:
         i, j = int(ii[k]), int(jj[k])
-        if clearance[i, j] + smap.res < min(min_needed, 0.05):
-            fail("support", "no clear patch large enough for the footprint")
-            continue
         xy = np.array(smap.centre(i, j), float)
+        where = f"({xy[0]:.2f}, {xy[1]:.2f})"
         ranked = sorted(headings, key=lambda yw: (-round(_open_run(fmap, smap, z, xy, yw), 2), yw))
-        for yaw in ranked[:8]:
+        for yaw in ranked[:HEADINGS_TRIED]:
             Rm = _rot(yaw)
             sp = xy + support_pts_local @ Rm.T
             sup, _ = _supported_free(fmap, smap, z, sp)
             if not sup.all():
-                fail("support", f"footprint unsupported at ({xy[0]:.2f}, {xy[1]:.2f})")
+                fail("support", f"footprint unsupported at {where}")
                 continue
             bp = xy + body_pts_local @ Rm.T
             _, fr = _supported_free(fmap, smap, z, bp)
-            if not fr.all():
-                fail("interpenetration", f"obstacle inside the footprint at ({xy[0]:.2f}, {xy[1]:.2f})")
-                continue
+            blocked = None if fr.all() else f"obstacle inside the footprint at {where}"
             if check_travel:
                 tp = xy + travel_local @ Rm.T
                 s2, f2 = _supported_free(fmap, smap, z, tp)
-                if not s2.all():
-                    fail("travel support", "travel paths leave the supported surface "
-                         f"at ({xy[0]:.2f}, {xy[1]:.2f})")
-                    continue
-                if not f2.all():
-                    fail("travel clearance", f"an obstacle is on the travel paths at "
-                         f"({xy[0]:.2f}, {xy[1]:.2f})")
+                if not (s2.all() and f2.all()):
+                    if blocked:
+                        fail("interpenetration", blocked)
+                    elif not s2.all():
+                        fail("travel support", f"travel paths leave the supported surface "
+                             f"at {where}")
+                    else:
+                        fail("travel clearance", f"an obstacle is on the travel paths at {where}")
                     continue
             xyz = np.array([xy[0], xy[1], z - shape.lo[2] + 0.0005])
-            if placement == "worktop":
+            if placement == "worktop" and blocked is None:
                 # the boxes of the robot's parts against what stands on the top (the scene's
                 # objects reach beyond the footprint rectangle's cells): no trial compile
                 # is spent on a spot a part of the robot already runs into
-                blocked = _box_clearance(ctx.model, ctx.data, body_aabbs, body_coll, (),
-                                         shape.boxes, xyz, yaw, z)
-                if blocked:
-                    fail("interpenetration", f"{blocked} inside the robot at "
-                         f"({xy[0]:.2f}, {xy[1]:.2f})")
-                    continue
+                part = _box_clearance(ctx.model, ctx.data, body_aabbs, body_coll, (),
+                                      shape.boxes, xyz, yaw, z)
+                if part:
+                    blocked = f"{part} inside the robot at {where}"
             hits = _camera_rays(ctx, xyz, yaw, z, support)
+            if blocked:
+                fail("interpenetration", blocked)
+                if not hits:
+                    trials += 1       # supported and camera-clear, but the robot does not fit
+                    if trials >= max_trials:
+                        break
+                continue
             if hits:
                 fail("camera clearance", f"camera {hits[0][0]} sees {hits[0][1]} at "
                      f"{hits[0][2]:.2f} m")

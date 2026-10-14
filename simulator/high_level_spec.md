@@ -7,7 +7,8 @@ specification**. Robot ids, identities, kinds, embodiments, sources, models, sen
 control interfaces are defined there rather than repeated here.
 
 **Terms.** A robot's **vendor interface** is every node, topic, service, action and
-parameter that its authoritative sources, as recorded in the robot specification, define.
+parameter that its authoritative sources, as recorded in the robot specification, define,
+with its camera boot where it declares one.
 **ROS infrastructure** — the `rosbridge_websocket` and `rosapi` nodes and their stock
 endpoints and parameters (including `/client_count`, `/connected_clients` and
 `/rosapi_params`), `/rosout`, `/rosout_agg`, `/parameter_events`, the ROS master's own
@@ -211,6 +212,12 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
    finding no spot within these bounds, the spawn is refused. With its worktop objects
    staged and the loose objects in its working area cleared, a worktop robot's clearance
    is judged on its own collision geometry, not on its bounding box. A robot on the floor faces open floor. The
+   floor search, and a mobile robot's search on the worktop, are bounded too: the free spots are
+   tried by their clearance to the nearest obstacle, most first, only the first 400; at each spot
+   the 8 of its 16 headings (multiples of 22.5°) facing the longest run of open surface; and the
+   search ends at the 6th spot and heading on the floor (the 40th on the worktop) that is
+   supported, has its travel and is camera-clear but where the robot fails the requirements
+   below; finding no spot within these bounds, the spawn is refused. The
    spot and heading are a
   deterministic function of the scene, the placement, the robot id and the world as it is
   (the robots already present and where the loose objects are). On either placement, camera
@@ -248,8 +255,8 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   They are loaded from the selected engine's own objects.
   They are staged at the reference's poses in its arm's base frame, that frame at the
   staging spot (§2.2) with its heading, each object resting on the top face. Every loose scene
-  object (a body with a free joint, not a robot's) any part of
-  which lies within 0.55 m of that frame's origin, horizontally, and between 0.15 m below
+  object (a body with a free joint, not a robot's) any of whose
+  body origins lies within 0.55 m of that frame's origin, horizontally, and between 0.15 m below
   and 0.45 m above it is cleared at start: it is held still 50 m under the scene. No
   camera, reset, solver setting or anything else of the reference's task comes with them,
   and nothing about them reaches a wire: the vendor interface is unchanged.
@@ -269,7 +276,7 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   scene's own. The reBot Arm B601-RS fits at the staging spot of `ithor:1` and of `test`;
   on `robocasa:1-1` its home pose, folded back 0.26 m behind its base, would reach 60 mm
   into the wall behind the counter there, so it stands at the first of the reference
-  survey's spots where it fits, facing the wall, with the six objects around it.
+  survey's spots where it fits, with the six objects around it.
 * **One wire per robot**: every robot is a single body with one
   interface, served on `--port` in its recorded ROS dialect; there is no assembly and no
   `--arm-port`.

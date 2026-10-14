@@ -120,6 +120,9 @@ class RenderThread(threading.Thread):
         self.version = -1
         self.opt = mujoco.MjvOption()
         self.opt.flags[mujoco.mjtVisFlag.mjVIS_ISLAND] = 0   # textures, not island colours
+        # Sites are markers, not surfaces (an object's receptacle box, a sensor frame): no
+        # camera sees them, as MolmoSpaces' own renderers draw none (`sitegroup *= 0`)
+        self.opt.sitegroup[:] = 0
 
     def _ensure(self, model, version):
         if version == self.version:

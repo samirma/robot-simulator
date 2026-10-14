@@ -8,8 +8,12 @@ of (endpoints of another node of the boot it uses), so discovery shows them as o
 What the node *does* is the robot's wire module's behaviour for that node
 (`robots/<id>.py`, `BEHAVIOURS[node]`): the simulated driver of the real hardware, fed by
 and commanding the simulation. A periodic topic the behaviour does not publish itself is
-published at its recorded rate with its recorded frame; a service it does not answer
-returns its default (successful) response.
+published at its recorded rate with its recorded frame, except a transform topic (/tf,
+/tf_static): the node sends only the transforms the record's `tf` rows give it, through its
+behaviour, so one with none of its own there advertises the topic and never sends on it (a
+transform broadcaster constructed and never used, as the myAGV's odometry node's /tf and
+the Astra driver's /tf_static); a service it does not answer returns its default
+(successful) response.
 """
 
 from __future__ import annotations
@@ -105,6 +109,8 @@ class Node:
             self.srv[s["name"]] = rospy.Service(s["name"], cls, self._handler(s["name"], cls))
         self.timers = []
         for tname, row in self.rows.items():
+            if row.get("type") == "tf2_msgs/TFMessage" and tname not in handled:
+                continue      # a transform topic with no transform of this node's: advertised only
             rate = common.rate_of(row)
             if rate and tname not in handled:
                 self.timers.append(rospy.Timer(rospy.Duration(1.0 / rate),

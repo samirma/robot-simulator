@@ -72,7 +72,7 @@
           <inertial pos="-0.00227617 -6.0192e-06 -0.00616568" mass="0.224346273348015" fullinertia="0.00042026 7.8905e-05 0.000414417 2.65423e-08 -9.20336e-06 6.08196e-09" />
           <geom class="visual" type="mesh" mesh="camera_link_vis" rgba="0.7 0.7 0.7 1" />
           <geom class="collision" type="mesh" mesh="camera_link_col" />
-          <camera name="camera_color_optical_frame" pos="0 0 0" xyaxes="0 -1 0 0 0 1" fovy="40.2" resolution="640 480" />
+          <camera name="camera_color_optical_frame" pos="0 0 0" xyaxes="0 -1 0 0 0 1" fovy="40.20173819" resolution="640 480" />
         </body>
         <body name="laser_link" pos="0.10478 0 0.0471">
           <inertial pos="-0.0193194 0.000338303 -0.0148242" mass="0.0433399617554554" fullinertia="2.03362e-05 4.3754e-05 4.81888e-05 -3.29494e-07 -9.00811e-06 -2.16321e-07" />
@@ -81,35 +81,35 @@
           <site name="laser" quat="-0.999999 0 0 0.00159265" size="0.005" group="4" />
         </body>
         <body name="arm_link1" pos="0.09825 0 0.102">
-          <joint name="arm_joint1" axis="0 0 -1" range="-1.5708 1.5708" class="servo" />
+          <joint name="arm_joint1" axis="0 0 -1" range="-1.5708 1.5708" class="servo" actuatorfrcrange="-100 100" />
           <inertial pos="1.9918e-05 -5.98355e-05 0.0114289" mass="0.0279545499871709" fullinertia="1.19144e-05 1.05643e-05 1.4964e-05 -9.26069e-09 3.16061e-09 2.69674e-08" />
           <geom class="visual" type="mesh" mesh="arm_link1_vis" rgba="0.7 0.7 0.7 1" />
           <geom class="collision" type="mesh" mesh="arm_link1_col" />
           <body name="arm_link2" pos="0 0 0.0405" quat="0.707105 -0.707108 0 0">
-            <joint name="arm_joint2" axis="0 0 -1" range="-1.5708 1.5708" class="servo" />
+            <joint name="arm_joint2" axis="0 0 -1" range="-1.5708 1.5708" class="servo" actuatorfrcrange="-100 100" />
             <inertial pos="0.024903 -0.0022632 -0.00066663" mass="0.031605" fullinertia="5.8495e-06 2.667e-05 2.4695e-05 -8.8092e-07 1.5336e-07 7.1365e-09" />
             <geom class="visual" type="mesh" mesh="arm_link2.STL.part0_vis" rgba="0 0.7 0 1" />
             <geom class="visual" type="mesh" mesh="arm_link2.STL.part1_vis" rgba="0 0.7 0 1" />
             <geom class="collision" type="mesh" mesh="arm_link2_col" />
             <body name="arm_link3" pos="0 -0.0829 0">
-              <joint name="arm_joint3" axis="0 0 -1" range="-1.5708 1.5708" class="servo" />
+              <joint name="arm_joint3" axis="0 0 -1" range="-1.5708 1.5708" class="servo" actuatorfrcrange="-100 100" />
               <inertial pos="0.024903 -0.0022634 -0.0013962" mass="0.031605" fullinertia="5.8492e-06 2.667e-05 2.4695e-05 -8.8063e-07 1.4331e-07 8.9675e-09" />
               <geom class="visual" type="mesh" mesh="arm_link3.STL.part0_vis" rgba="0.7 0.7 0.7 1" />
               <geom class="visual" type="mesh" mesh="arm_link3.STL.part1_vis" rgba="0.7 0.7 0.7 1" />
               <geom class="collision" type="mesh" mesh="arm_link3_col" />
               <body name="arm_link4" pos="0 -0.0829 0">
-                <joint name="arm_joint4" axis="0 0 -1" range="-1.5708 1.5708" class="servo" />
+                <joint name="arm_joint4" axis="0 0 -1" range="-1.5708 1.5708" class="servo" actuatorfrcrange="-100 100" />
                 <inertial pos="0.036246 0.0023413 -0.0019655" mass="0.049766" fullinertia="1.1857e-05 3.6323e-05 4.1769e-05 -6.5371e-06 -4.1044e-08 -1.2132e-07" />
                 <geom class="visual" type="mesh" mesh="arm_link4.STL.part0_vis" rgba="0 0.7 0 1" />
                 <geom class="visual" type="mesh" mesh="arm_link4.STL.part1_vis" rgba="0 0.7 0 1" />
                 <geom class="collision" type="mesh" mesh="arm_link4_col" />
                 <body name="arm_link5" pos="-0.00215 -0.17455 0" quat="0.707105 0.707108 0 0">
-                  <joint name="arm_joint5" axis="0 0 1" range="-1.5708 3.14159" class="servo" />
+                  <joint name="arm_joint5" axis="0 0 1" range="-1.5708 3.14159" class="servo" actuatorfrcrange="-100 100" />
                   <inertial pos="0.0023228 0.018169 0.028684" mass="0.04069" fullinertia="1.0627e-05 9.6306e-06 1.3298e-05 -3.0402e-07 -1.9524e-07 -1.3265e-06" />
                   <geom class="visual" type="mesh" mesh="arm_link5_vis" rgba="0.7 0.7 0.7 1" />
                   <geom class="collision" type="mesh" mesh="arm_link5_col" />
                   <body name="rlink1" pos="-0.0035 -0.012625 -0.0685" quat="0.707105 0 -0.707108 0">
-                    <joint name="grip_joint" axis="0 0 1" range="-1.54 0" class="servo" />
+                    <joint name="grip_joint" axis="0 0 1" range="-1.54 0" class="servo" actuatorfrcrange="-100 100" />
                     <inertial pos="0.00653227 0.000416768 0.000980984" mass="0.00117883201961805" fullinertia="3.30415e-08 1.67254e-07 1.99277e-07 8.05115e-09 -1.46442e-10 -9.31932e-12" />
                     <geom class="visual" type="mesh" mesh="rlink1_vis" rgba="0 0.7 0 1" />
                     <geom class="collision" type="mesh" mesh="rlink1_vis" />
@@ -149,7 +149,7 @@
                   <inertial pos="5.8458e-05 0.0095015 -0.0014824" mass="0.0097589" fullinertia="3.3488e-06 1.8662e-06 2.5696e-06 1.3667e-08 6.4235e-09 -1.0265e-07" />
                   <geom class="visual" type="mesh" mesh="mono_link_vis" rgba="0.7 0.7 0.7 1" />
                   <geom class="collision" type="mesh" mesh="mono_link_col" />
-                  <camera name="usb_cam" pos="0 0 0.019" xyaxes="0 -1 0 -1 0 0" fovy="46.8264" resolution="640 480" />
+                  <camera name="usb_cam" pos="0 0 0.019" xyaxes="0 -1 0 -1 0 0" fovy="46.82644889" resolution="640 480" />
                 </body>
               </body>
             </body>
@@ -158,7 +158,6 @@
         <body name="front_left_wheel" pos="0.1053 0.1042 -0.0389">
           <joint class="wheel" name="front_left_joint" />
           <inertial pos="0 0 0" mass="0.08" diaginertia="2.464e-05 3.2e-05 2.464e-05" />
-          <geom class="visual" type="cylinder" size="0.02 0.018" zaxis="0 1 0" rgba="0.15 0.15 0.15 1" />
           <body name="front_left_roller0" pos="0 0 -0.029">
             <joint class="roller" name="front_left_roller0_joint" axis="0.707107 -0.707107 0" />
             <inertial pos="0 0 0" mass="0.004" diaginertia="2.42e-07 2.42e-07 2.42e-07" />
@@ -223,7 +222,6 @@
         <body name="front_right_wheel" pos="0.1053 -0.1042 -0.0389">
           <joint class="wheel" name="front_right_joint" />
           <inertial pos="0 0 0" mass="0.08" diaginertia="2.464e-05 3.2e-05 2.464e-05" />
-          <geom class="visual" type="cylinder" size="0.02 0.018" zaxis="0 1 0" rgba="0.15 0.15 0.15 1" />
           <body name="front_right_roller0" pos="0 0 -0.029">
             <joint class="roller" name="front_right_roller0_joint" axis="0.707107 0.707107 0" />
             <inertial pos="0 0 0" mass="0.004" diaginertia="2.42e-07 2.42e-07 2.42e-07" />
@@ -288,7 +286,6 @@
         <body name="back_left_wheel" pos="-0.1146 0.1042 -0.0393">
           <joint class="wheel" name="back_left_joint" />
           <inertial pos="0 0 0" mass="0.08" diaginertia="2.464e-05 3.2e-05 2.464e-05" />
-          <geom class="visual" type="cylinder" size="0.02 0.018" zaxis="0 1 0" rgba="0.15 0.15 0.15 1" />
           <body name="back_left_roller0" pos="0 0 -0.029">
             <joint class="roller" name="back_left_roller0_joint" axis="0.707107 0.707107 0" />
             <inertial pos="0 0 0" mass="0.004" diaginertia="2.42e-07 2.42e-07 2.42e-07" />
@@ -353,7 +350,6 @@
         <body name="back_right_wheel" pos="-0.1146 -0.1042 -0.0393">
           <joint class="wheel" name="back_right_joint" />
           <inertial pos="0 0 0" mass="0.08" diaginertia="2.464e-05 3.2e-05 2.464e-05" />
-          <geom class="visual" type="cylinder" size="0.02 0.018" zaxis="0 1 0" rgba="0.15 0.15 0.15 1" />
           <body name="back_right_roller0" pos="0 0 -0.029">
             <joint class="roller" name="back_right_roller0_joint" axis="0.707107 -0.707107 0" />
             <inertial pos="0 0 0" mass="0.004" diaginertia="2.42e-07 2.42e-07 2.42e-07" />

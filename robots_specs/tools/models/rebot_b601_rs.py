@@ -53,12 +53,14 @@ SELF_COLLISION_EXCLUDE = [
 # camera_link at (0.01085, 0.009, 0.021) of the bottom screw frame). The composed
 # gripper_end -> camera_link pose below is rounded to 5 decimals (m) and 6 (rad); the colour optical
 # frame is camera_link turned by the realsense-ros optical rotation rpy(-pi/2, 0, -pi/2)
-# (the colour frame is at camera_link: the D405's depth and colour are one sensor). import.md,
+# (the colour frame is at camera_link: the record takes the depth-to-colour extrinsic, the unit's
+# factory calibration, as identity, as Intel's _d405.urdf.xacro does). import.md,
 # "Wrist camera", gives the chain; the pose is the community's hand-eye result for one unit.
 D405_LINK_XYZ = (-0.10873, 0.00908, 0.10761)      # camera_link in gripper_end, m
 D405_LINK_RPY = (0.003575, 0.537753, -0.006233)   # URDF fixed-axis roll, pitch, yaw, rad
 D405_OPTICAL_RPY = (-math.pi / 2, 0.0, -math.pi / 2)
 D405_FRAME = "camera_color_optical_frame"
+D405_DEPTH_FRAME = "camera_depth_optical_frame"
 # 640x360 colour (Seeed's launch: depth_module.color_profile:=640x360x30); the D405's 87 x 58
 # degree field of view (Intel's product page) as square pixels: fx = fy = (640 / 2) / tan(87 / 2)
 D405_RES = (640, 360)
@@ -251,6 +253,10 @@ def fill_link(body, lname):
                          (0.0, 1.0, 0.0, 0.0))
             fovy = math.degrees(2 * math.atan((D405_RES[1] / 2) / D405_FY))
             ET.SubElement(cb, "camera", name=D405_FRAME, pos=fmt(D405_LINK_XYZ), quat=fmt(q),
+                          fovy=fmt([fovy]), resolution=f"{D405_RES[0]} {D405_RES[1]}")
+            # the depth stream's optical frame: camera_link -> camera_depth_frame is identity (the
+            # depth stream is realsense-ros's base stream), so it coincides with the colour one
+            ET.SubElement(cb, "camera", name=D405_DEPTH_FRAME, pos=fmt(D405_LINK_XYZ), quat=fmt(q),
                           fovy=fmt([fovy]), resolution=f"{D405_RES[0]} {D405_RES[1]}")
 
 

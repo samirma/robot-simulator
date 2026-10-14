@@ -1,12 +1,14 @@
 """Reference parity (spec §5 *Reference parity*): on each engine's default scene the six
 worktop objects are staged where the reference project stood its arm, at the reference's
-poses, with the same scene objects cleared; and the scene `start` loads, with
-no robot, is the reference's default scene with its robot left out -- on MolmoSpaces the
-same bodies, geoms and meshes, the six objects at the same poses and pixel-identical
-renders; on RoboCasa the reference kitchen's fixtures -- every one where the reference has
-it but those RoboCasa's own fixture placement sets on a counter, which the reference left
-where the layout put them -- and six objects, plus RoboCasa's own kitchen objects, which
-the reference did not load.
+poses (within 1 µm horizontally and in heading: the objects are the engine's own, so
+nothing else of theirs is the reference's), with the same scene objects cleared; and the
+scene `start` loads, with no robot, is the reference's default scene with its robot and its
+six objects left out on both sides -- on MolmoSpaces the same bodies, geoms and meshes and
+pixel-identical renders; on RoboCasa the reference kitchen's fixtures -- every one where
+the reference has it but those RoboCasa's own fixture placement sets on a counter, which
+the reference left where the layout put them -- plus RoboCasa's own kitchen objects, which
+the reference did not load. The tomato stands at the reference's lemon pose and the egg at
+its banana pose (spec §2.3; `worktop_objects.REF_POSES`).
 
 The reference is run from a checkout of github.com/samirma/robot-simulator rev 34547ae
 -- the one named by `RSIM_REF_DIR`, or else extracted from this repository's own history
@@ -37,6 +39,9 @@ REF_REV = "34547ae"
 ENGINES = {"molmospaces": ("ithor:1", 9285), "robocasa": ("robocasa:1-1", 9286)}
 #: RoboCasa's own kitchen objects (spec §2.1), which the reference did not load
 RC = "rc_obj_"
+#: each of the six objects by the name of the reference's object whose pose it takes
+REF_OBJECT = {"apple": "apple", "plate": "plate", "bowl": "bowl", "mug": "mug",
+              "tomato": "lemon", "egg": "banana"}
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +78,7 @@ def driver(engine: str, script: str, *args, ref: str) -> dict:
 
 
 def reference(engine: str, *args, ref: str) -> dict:
-    """The reference's own choice for its own arm (`ref_driver.py`'s default robot)."""
+    """The reference's own choice for its own arm (`ref_driver.py`'s default `--ref-arm`)."""
     return driver(engine, "ref_driver.py", engine, *args, ref=ref)
 
 
@@ -81,10 +86,20 @@ def angle(a: float, b: float) -> float:
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
 
 
-def same_pose(mine: dict, ref: dict) -> bool:
-    q, r = np.asarray(mine["quat"]), np.asarray(ref["quat"])
-    return (np.max(np.abs(np.subtract(mine["pos"], ref["pos"]))) <= 1e-6
-            and min(np.max(np.abs(q - r)), np.max(np.abs(q + r))) <= 1e-6)
+def heading(quat) -> float:
+    """The heading of a body's orientation: the yaw of its x axis."""
+    w, x, y, z = quat
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def same_poses(mine: dict, ref: dict) -> None:
+    """The six objects at the reference's poses: each xy within 1 µm of its reference
+    object's, and its heading within 1 µrad (spec §5)."""
+    assert sorted(mine) == sorted(REF_OBJECT) and sorted(ref) == sorted(REF_OBJECT.values())
+    for name, theirs in REF_OBJECT.items():
+        a, b = mine[name], ref[theirs]
+        assert np.max(np.abs(np.subtract(a["pos"][:2], b["pos"][:2]))) <= 1e-6, (name, a, b)
+        assert angle(heading(a["quat"]), heading(b["quat"])) <= 1e-6, (name, a, b)
 
 
 def the_references(names) -> list:
@@ -106,10 +121,8 @@ def test_the_staging_spot_is_where_the_reference_stood_its_arm(engine, logdir, r
     assert np.max(np.abs(np.subtract(frame["xy"], ref["xy"]))) <= 1e-6, (frame, ref["xy"])
     assert abs(frame["z"] - ref["z"]) <= 1e-6, (frame["z"], ref["z"])
     assert angle(frame["yaw"], ref["yaw"]) <= 1e-9, (frame["yaw"], ref["yaw"])
-    # the six objects, as staged, within 1 um (and the same orientation)
-    assert set(ours["objects"]) == set(ref["objects"])
-    for name, o in ref["objects"].items():
-        assert same_pose(ours["objects"][name], o), name
+    # the six objects, as staged, at the reference's poses
+    same_poses(ours["objects"], ref["objects"])
     # the same scene objects cleared from the working area -- of the reference's scene:
     # on RoboCasa, RoboCasa's own objects there are cleared as well
     assert the_references(ours["cleared"]) == sorted(ref["cleared"])
@@ -123,8 +136,8 @@ def test_start_scene_is_the_reference_scene_without_its_robot(engine, tmp_path, 
     ref, ref_cleared = full["scene"], full["cleared"]
     ours = driver(engine, "our_scene.py", engine, "--scene", ENGINES[engine][0],
                   "--views", tmp_path / "ours", ref=ref_dir)
-    # the same bodies, geoms and meshes (on RoboCasa: the reference kitchen's fixtures),
-    # every body where the reference has it
+    # with the six objects left out on both sides: the same bodies, geoms and meshes (on
+    # RoboCasa: the reference kitchen's fixtures), every body where the reference has it
     for kind in ("bodies", "geoms", "meshes"):
         mine = ours[kind] if engine == "molmospaces" else the_references(ours[kind])
         assert mine == ref[kind], (kind, sorted(set(mine) ^ set(ref[kind]))[:20])
@@ -141,16 +154,14 @@ def test_start_scene_is_the_reference_scene_without_its_robot(engine, tmp_path, 
             assert ours["positions"][f + "_main"][2] > 0.5, (f, ours["positions"][f + "_main"])
     assert moved == [], moved[:20]
     # the six objects at the reference's poses, and the same scene objects cleared
-    assert set(ours["objects"]) == set(ref["objects"]) and len(ref["objects"]) == 6
-    for name, o in ref["objects"].items():
-        assert same_pose(ours["objects"][name], o), (name, ours["objects"][name], o)
+    same_poses(ours["objects"], ref["objects"])
     assert the_references(ours["cleared"]) == sorted(ref_cleared)
     if engine == "robocasa":
         # plus RoboCasa's own kitchen objects, which the reference did not load
         assert any(n.startswith(RC) for n in ours["bodies"])
         return
     assert ours["counts"] == ref["counts"]
-    # pixel-identical renders from the same viewpoints
+    # pixel-identical renders from the same viewpoints, the six objects left out
     assert len(ours["views"]) == len(ref["views"]) > 0
     for i, (a, b) in enumerate(zip(ours["views"], ref["views"])):
         mine, theirs = np.load(a), np.load(b)

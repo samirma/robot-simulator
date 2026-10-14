@@ -42,18 +42,22 @@
   and the controller loads the vendor data files `src/rebotarm_bringup/config/rebotarm_hardware.yaml` (its
   `rs` overrides) and, from the pinned SDK revision, `config/rebotarm_rs.yaml` (`sdk_config`); the SDK's
   Pinocchio model reads the same `ReBot_Arm_RS.urdf`. It loads no other vendor data files
-  (`config/driver_params.yaml` is installed but unused). Beside it runs the camera boot below, whose
-  one vendor-guide data file is the wrist mount `config/wrist_extrinsics_d405.yaml` of the community
-  package.
+  (`config/driver_params.yaml` is installed but unused). Beside it runs the camera boot below.
 * **Camera boot:** <https://github.com/IntelRealSense/realsense-ros> (`realsense2_camera` 4.58.4), revision
   `9a11121700cb4780e273e34141f6402fe184321d`, run beside the arm boot as Seeed's grasping guide
   does (<https://wiki.seeedstudio.com/rebot_arm_b601_rs_grasping_demo/>, `wiki-documents` revision
-  `2d9c3d1225f1ab98b79e1382b72ca9e2148bb23a`, retrieved on 2026-10-09): `ros2 launch realsense2_camera
+  `2d9c3d1225f1ab98b79e1382b72ca9e2148bb23a`, retrieved on 2026-10-09): `source ~/rebotarm_ros2/install/setup.bash`
+  (the arm boot's workspace, into which the guide builds the wrapper) and `ros2 launch realsense2_camera
   rs_launch.py align_depth.enable:=true depth_module.depth_profile:=640x360x30
   depth_module.color_profile:=640x360x30` (`realsense2_camera/launch/rs_launch.py`), node `/camera/camera`
-  with its topics under `/camera/camera/` (not under `/rebotarm`). The guide's mount of the camera on
+  with its topics under `/camera/camera/` (not under `/rebotarm`), on the RealSense SDK
+  <https://github.com/realsenseai/librealsense> release `v2.58.1` (revision
+  `bf2778061d5dd29776e9aca8765f75852671760b`) that the guide builds. The guide's mount of the camera on
   `gripper_end` is the community package <https://github.com/xiehuangbao888/rebot_visual_grasp>, revision
-  `dd28d65598deec767cf95fa45521d69b38155833` (`config/wrist_extrinsics_d405.yaml`).
+  `dd28d65598deec767cf95fa45521d69b38155833` (`config/wrist_extrinsics_d405.yaml`), recorded as the
+  camera's mount; no node of either boot publishes it as a transform. The guide's commands source
+  `/opt/ros/humble/setup.bash` (guide L812-L1033; Ubuntu 22.04+, Python 3.10); the record runs the camera
+  boot on the arm boot's ROS 2 Jazzy, with the Jazzy releases of its dependencies recorded in `ros2.yml`.
 * **Boot robot_description:** `robots_specs/rebot_b601_rs/boot/robot_description.urdf`, the exact
   `robot_description` the boot publishes: the stdout of the pinned
   `src/rebotarm_bringup/launch/rviz_urdf_compat.py` run on the pinned `ReBot_Arm_RS.urdf`, as the
@@ -69,8 +73,11 @@ interface: the pinned `rebotarm_bringup` real-hardware boot with the `rs` model,
 (arm trajectory and Cartesian goals, gripper commands, per-motor raw commands, state and status
 topics), `robot_state_publisher` and the transforms it publishes. The arm boot starts no camera, lidar or
 IMU. The camera boot is an approved community camera boot, not manufacturer-provided, recorded as
-`camera_boot` in `ros2.yml`; its rows (colour, and depth aligned to colour, with their camera infos and
-the camera's transforms) are marked `camera_boot: true` and are served; the mount on `gripper_end` is the community package's hand-eye result for one
+`camera_boot` in `ros2.yml`; its rows (colour, depth and depth aligned to colour, with their camera infos
+and metadata, the camera's own transforms, its device services, calibration action and parameters) are
+marked `camera_boot: true` and are served; the rows that exist only with an `rs_launch.py` option the guide
+leaves off (point cloud, infrared streams, RGBD, diagnostics, dynamic `/tf`) are marked `optional` too and are
+not served; the mount on `gripper_end` is the community package's hand-eye result for one
 unit and the intrinsics are an estimate, recorded as such in `ros2.yml` and `import.md`. Arm joints are commanded and reported in the motors' own frame, which is the URDF joint frame; the
 gripper is commanded as one motor angle and reported on the URDF's two finger joints. The wire's names,
 frames, joint conventions and `robot_description` follow the pinned boot; `import.md` records how they

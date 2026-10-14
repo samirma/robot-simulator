@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 import registry
-from conftest import engine_ready, running_sim
+import worktop_objects
+from conftest import engine_ready, running_sim, worktop_object_counts
 
 #: Counts of the scene built by the reference project's own loader (MolmoSpaces
 #: `MjSpec.from_file` of the resolved FloorPlan1; RoboCasa `KitchenArena(1, 1)` in a bare
@@ -39,26 +40,24 @@ SCENE_SPOTS = {
                     ["apple", "bread", "book"]),
     "robocasa": ((2.231088192318004, -0.2, 0.92, -math.pi / 2), None),
 }
-#: Golden spots of each worktop robot (x, y, surface z, yaw), recorded 2026-10-09, and
-#: whether it stands at the scene's objects. On robocasa:1-1 the reBot's folded home pose
-#: reaches into the wall behind the scene's spot, so it stands at the first of the
-#: reference survey's spots where it fits: with support and clearance, and with its D405
-#: wrist camera clear of the furniture within 0.8 m (before the camera was added the arm
-#: stood at (2.2522, -0.41, yaw pi/2), which the camera clearance no longer admits).
+#: Golden spots of each worktop robot (x, y, surface z, yaw), and whether it stands at the
+#: scene's objects. On robocasa:1-1 the reBot's folded home pose reaches into the wall
+#: behind the scene's spot, so it stands at the first of the reference survey's spots
+#: where it fits: with support and clearance, and with its D405 wrist camera clear of the
+#: furniture within 0.8 m (the camera clearance does not admit the spot before it,
+#: (2.2522, -0.41, yaw pi/2)).
 SPOTS = {
     ("molmospaces", "rebot_b601_rs"): ((-0.3819999726666255, 0.2180100565565969,
                                         1.1000100382472997, 0.0), True),
     ("robocasa", "rebot_b601_rs"): ((2.202176384636008, -0.26, 0.92, -math.pi / 3), False),
 }
-#: The objects in the robot's base frame (worktop_objects.OBJECT_POSES), frame at the
-#: surface + 4 mm.
-OBJECTS = {"apple": (0.30, 0.10, 0.020), "plate": (0.226, -0.226, 0.0),
-           "bowl": (0.14, -0.40, 0.0271), "mug": (0.05, 0.27, 0.0272),
-           "banana": (0.156, 0.156, 0.0172), "lemon": (0.07, -0.26, 0.0294)}
-
-#: What the six worktop objects add to a scene: bodies, geoms (apple 2, plate 2 + 24 rim
-#: boxes, four distractors 2 each), meshes, and the free joints' qpos (apple + 4 x 7).
-OBJECT_COUNTS = {"nbody": 6, "ngeom": 36, "nmesh": 6, "nq": 35}
+#: The objects at the reference's poses in the robot's base frame (x, y, heading): its
+#: apple, plate, bowl and mug, the tomato at its lemon's and the egg at its banana's
+#: (spec §2.3). Each body origin, its collision geometry's bottom, starts
+#: `worktop_objects.LIFT` above the top face.
+OBJECTS = {"apple": (0.30, 0.10, 0.0), "plate": (0.226, -0.226, 0.0),
+           "bowl": (0.14, -0.40, 0.0), "mug": (0.05, 0.27, 0.0),
+           "tomato": (0.07, -0.26, 0.0), "egg": (0.156, 0.156, 0.785)}
 
 PORTS = {"molmospaces": 9282, "robocasa": 9283}
 
@@ -72,10 +71,12 @@ def test_default_scene_matches_reference_and_has_a_worktop(engine, scene, logdir
         h = c.call("hello")
         assert h["scene"] == scene and h["robots"] == []
         s = c.call("scene")
-        # the reference loader's scene plus the six worktop objects the scene itself holds
-        # (a scene object cleared for them loses its free joint: 7 qpos each)
+        # the reference loader's scene plus the six worktop objects the scene itself holds,
+        # each the engine's own model (what they add measured off those models); a scene
+        # object cleared for them loses its free joint: 7 qpos each
         n_cleared = len(s["staging"]["scene"]["cleared"])
-        counts = dict(OBJECT_COUNTS, nq=OBJECT_COUNTS["nq"] - 7 * n_cleared)
+        added = worktop_object_counts(engine)
+        counts = dict(added, nq=added["nq"] - 7 * n_cleared)
         for k, v in REFERENCE[(engine, scene)].items():
             if engine == "robocasa" and k in ("nbody", "ngeom", "nmesh", "nq"):
                 # RoboCasa's own kitchen objects stand on the counters as well (they
@@ -85,7 +86,8 @@ def test_default_scene_matches_reference_and_has_a_worktop(engine, scene, logdir
                 assert s[k] == v + counts.get(k, 0), (k, s[k], v)
         if engine == "robocasa":
             assert any(n.startswith("rc_obj_") for n in s["free_bodies"]), s["free_bodies"]
-        assert sorted(s["staging"]["scene"]["staged"]) == sorted(OBJECTS)
+        assert sorted(s["staging"]["scene"]["staged"]) == sorted(worktop_objects.OBJECTS)
+        assert sorted(OBJECTS) == sorted(worktop_objects.OBJECTS)
         # staged with no robot, at the scene's staging spot
         (x, y, sz, yaw), cleared = SCENE_SPOTS[engine]
         frame = s["staging"]["scene"]["frame"]
@@ -118,15 +120,25 @@ def test_default_scene_matches_reference_and_has_a_worktop(engine, scene, logdir
                     # among the scene's own objects: their staging, untouched
                     assert res["frame"] == frame and res["cleared"] == s["staging"]["scene"]["cleared"]
                 else:
-                    # the scene's own staging already cleared its area; an arm standing
-                    # elsewhere clears only what that leaves -- on RoboCasa only its own
-                    # objects can stand in the area (the kitchen's fixtures are not loose)
+                    # the scene's own staging already cleared its area, and what it cleared
+                    # stays cleared for the six objects now around the arm: named first,
+                    # then what the arm's area adds -- on RoboCasa only its own objects can
+                    # stand there (the kitchen's fixtures are not loose)
+                    at_start = s["staging"]["scene"]["cleared"]
                     assert res["frame"] != frame
+                    assert res["cleared"][:len(at_start)] == at_start, res["cleared"]
                     assert all(n.startswith("rc_obj_") for n in res["cleared"]), res["cleared"]
+                    row = next(r for r in c.call("robots")["robots"] if r["id"] == rid)
+                    assert row["cleared"] == res["cleared"] and row["staged"] == res["staged"]
+                    assert c.call("scene")["staging"][rid]["cleared"] == res["cleared"]
                 c_, s_ = math.cos(yaw), math.sin(yaw)
-                for obj, (ox, oy, oz) in OBJECTS.items():
-                    want = [x + c_ * ox - s_ * oy, y + s_ * ox + c_ * oy, sz + 0.004 + oz]
-                    assert np.max(np.abs(np.subtract(res["staged"][obj]["pos"], want))) < 1e-6, obj
+                for obj, (ox, oy, heading) in OBJECTS.items():
+                    want = [x + c_ * ox - s_ * oy, y + s_ * ox + c_ * oy,
+                            sz + worktop_objects.LIFT]
+                    pos, (qw, _, _, qz) = res["staged"][obj]["pos"], res["staged"][obj]["quat"]
+                    assert np.max(np.abs(np.subtract(pos, want))) < 1e-6, obj
+                    turn = 2 * math.atan2(qz, qw) - (yaw + heading)
+                    assert abs(math.atan2(math.sin(turn), math.cos(turn))) < 1e-9, obj
             finally:
                 c.call("remove")
             after = c.call("scene")

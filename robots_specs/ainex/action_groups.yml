@@ -1,5 +1,5 @@
 # AiNex action groups that can be played without the vendor's .d6a files: ESTIMATES, not
-# vendor data (added). Referenced by ros.yml motions[action_group]; format in
+# vendor data. Referenced by ros.yml motions[action_group]; format in
 # robots_specs/SCHEMA.md, "Estimated action groups".
 #
 # Hiwonder ships its action groups (left_shot, greet, ...) as .d6a files on the robot image
@@ -25,11 +25,18 @@ reason: >-
   their leg offsets were computed by inverse kinematics on model.xml for a pelvis shifted,
   raised, lowered, pitched or yawed over planted flat soles, or for one foot lifted at most
   4.5 cm with the pelvis first moved over the other foot; checked in a MuJoCo simulation of
-  model.xml on a flat floor to leave the robot standing where it was. Every group
+  model.xml on a flat floor to leave the robot standing where it was, each frame's targets
+  turned onto the URDF axes with ros.yml model.joint_directions, as the simulated controller
+  turns them. Offsets are in the controller's angles, like the init pose they are added to.
+  Where a group does not move an arm, every frame but the last holds it lowered at the side
+  with the elbow straight (on the URDF axes shoulder roll -1.45 left / +1.45 right, elbow
+  pitch and yaw 0; offsets l_sho_roll 0.157, r_sho_roll -0.157, l_el_pitch 0.1, r_el_pitch
+  -0.1, l_el_yaw 1.926, r_el_yaw -1.926): the first frame straightens the init pose's
+  forward forearms. Every group
   ends at the init pose, legs and head included, because the controller returns only the arms
   and grippers after a group (ainex_controller.py#L262-L318). Each joint target stays inside
   the URDF limit (+-2.09 rad) and inside the servo pulse range 0-1000 under `servos`,
-  servo_controller.yaml's init/direction mapping (checked 2026-10-03 against
+  servo_controller.yaml's init/direction mapping (checked 2026-10-14 against
   Hiwonder/ainex@e8fe2a8; it allows only -0.52..2.09 rad for l_sho_pitch, -2.09..0.52 for
   r_sho_pitch, -1.0..2.09 for l_knee and -2.09..1.0 for r_knee).
 player:
@@ -49,7 +56,7 @@ frames_are: >-
 pulse_source:
   - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/servo_controller.yaml
   - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L24
-# servo_controller.yaml's mapping (added), joint: [servo id, init pulse, sign]
+# servo_controller.yaml's mapping, joint: [servo id, init pulse, sign]
 servos:
   l_ank_roll: [1, 500, 1]
   r_ank_roll: [2, 500, 1]
@@ -78,28 +85,32 @@ servos:
 smoke_example: wave
 groups:
   wave:
-    description: right arm raised forward and out, elbow waved three times, then back to the init pose
+    description: >-
+      right arm raised forward with the forearm up, the forearm waved three times at the elbow,
+      then back to the init pose -- the wave of the documentation's action-editing lesson
+      (5.1.3.1: servo 14 to pulse 500, then servo 20 between 960 and 800), the left arm lowered
     frames:
-      - {time_ms: 600, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_yaw: 0.0}}
-      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_pitch: 0.6}}
-      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_pitch: -0.2}}
-      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_pitch: 0.6}}
-      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_pitch: -0.2}}
-      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.2, r_sho_roll: -1.3, r_el_pitch: 0.6}}
+      - {time_ms: 800, offsets_rad: {r_sho_pitch: -1.571, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, r_el_yaw: -0.669, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, r_el_yaw: -0.669, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, r_el_yaw: -0.669, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 400, offsets_rad: {r_sho_pitch: -1.571, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
       - {time_ms: 600, offsets_rad: {}}
   raise_hands:
     description: both arms raised sideways overhead and lowered again
     frames:
-      - {time_ms: 800, offsets_rad: {r_sho_roll: -1.4, l_sho_roll: 1.4}}
-      - {time_ms: 800, offsets_rad: {r_sho_roll: -2.4, l_sho_roll: 2.4}}
-      - {time_ms: 800, offsets_rad: {r_sho_roll: -1.4, l_sho_roll: 1.4}}
+      - {time_ms: 800, offsets_rad: {r_sho_roll: 1.243, l_sho_roll: -1.243, l_el_pitch: 0.1, l_el_yaw: 1.926, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 800, offsets_rad: {r_sho_roll: 2.243, l_sho_roll: -2.243, l_el_pitch: 0.1, l_el_yaw: 1.926, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 800, offsets_rad: {r_sho_roll: 1.243, l_sho_roll: -1.243, l_el_pitch: 0.1, l_el_yaw: 1.926, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 800, offsets_rad: {}}
   nod:
     description: head tilted down and up twice
     frames:
-      - {time_ms: 400, offsets_rad: {head_tilt: -0.4}}
-      - {time_ms: 400, offsets_rad: {head_tilt: 0.1}}
-      - {time_ms: 400, offsets_rad: {head_tilt: -0.4}}
+      - {time_ms: 400, offsets_rad: {head_tilt: -0.4, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {head_tilt: 0.1, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {head_tilt: -0.4, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 400, offsets_rad: {}}
   # ---- stand-ins under the vendor names, in the order: postures,
   # gestures, kicks, steps in place, get-ups, carrying and placing
@@ -112,7 +123,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hand_gesture_control/hand_gesture_control_node.py#L28
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol/visual_patrol_node.py#L56
     frames:
-      - {time_ms: 800, offsets_rad: &stand_0 {l_hip_pitch: 0.158, l_knee: -0.335, l_ank_pitch: -0.176, r_hip_pitch: -0.158, r_knee: 0.335, r_ank_pitch: 0.176}}
+      - {time_ms: 800, offsets_rad: &stand_0 {l_hip_pitch: 0.158, l_knee: -0.335, l_ank_pitch: -0.176, r_hip_pitch: -0.158, r_knee: 0.335, r_ank_pitch: 0.176, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 1000, offsets_rad: *stand_0}
       - {time_ms: 800, offsets_rad: {}}
   walk_ready:
@@ -123,7 +134,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol/visual_patrol_node.py#L44
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/kick_ball/kick_ball_node.py#L80
     frames:
-      - {time_ms: 600, offsets_rad: &walk_ready_0 {l_hip_pitch: -0.124, l_knee: 0.266, l_ank_pitch: 0.141, r_hip_pitch: 0.124, r_knee: -0.266, r_ank_pitch: -0.141, l_el_yaw: -0.5, r_el_yaw: 0.5}}
+      - {time_ms: 600, offsets_rad: &walk_ready_0 {l_hip_pitch: -0.124, l_knee: 0.266, l_ank_pitch: 0.141, r_hip_pitch: 0.124, r_knee: -0.266, r_ank_pitch: -0.141, l_el_yaw: 1.426, r_el_yaw: -1.426, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 800, offsets_rad: *walk_ready_0}
       - {time_ms: 600, offsets_rad: {}}
   greet:
@@ -134,14 +145,14 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hand_gesture_control/hand_gesture_control_node.py#L62
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L790
     frames:
-      - {time_ms: 700, offsets_rad: &greet_0 {l_hip_yaw: 0.005, l_hip_pitch: -0.312, l_knee: -0.067, l_ank_pitch: -0.079, r_hip_yaw: -0.005, r_hip_pitch: 0.312, r_knee: 0.067, r_ank_pitch: 0.079, head_tilt: -0.3}}
+      - {time_ms: 700, offsets_rad: &greet_0 {l_hip_yaw: 0.005, l_hip_pitch: -0.312, l_knee: -0.067, l_ank_pitch: -0.079, r_hip_yaw: -0.005, r_hip_pitch: 0.312, r_knee: 0.067, r_ank_pitch: 0.079, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 500, offsets_rad: *greet_0}
-      - {time_ms: 600, offsets_rad: {}}
-      - {time_ms: 600, offsets_rad: {r_sho_roll: -2.0, r_el_yaw: 1.3}}
-      - {time_ms: 350, offsets_rad: {r_sho_roll: -2.0, r_el_pitch: 0.5, r_el_yaw: 1.3}}
-      - {time_ms: 350, offsets_rad: {r_sho_roll: -2.0, r_el_pitch: -0.3, r_el_yaw: 1.3}}
-      - {time_ms: 350, offsets_rad: {r_sho_roll: -2.0, r_el_pitch: 0.5, r_el_yaw: 1.3}}
-      - {time_ms: 350, offsets_rad: {r_sho_roll: -2.0, r_el_pitch: -0.3, r_el_yaw: 1.3}}
+      - {time_ms: 600, offsets_rad: {l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {r_sho_roll: 1.843, r_el_yaw: -0.626, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_el_pitch: -0.1}}
+      - {time_ms: 350, offsets_rad: {r_sho_roll: 1.843, r_el_pitch: -0.6, r_el_yaw: -0.626, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 350, offsets_rad: {r_sho_roll: 1.843, r_el_pitch: 0.2, r_el_yaw: -0.626, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 350, offsets_rad: {r_sho_roll: 1.843, r_el_pitch: -0.6, r_el_yaw: -0.626, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
+      - {time_ms: 350, offsets_rad: {r_sho_roll: 1.843, r_el_pitch: 0.2, r_el_yaw: -0.626, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926}}
       - {time_ms: 600, offsets_rad: {}}
   twist:
     description: >-
@@ -150,10 +161,10 @@ groups:
     vendor_source:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hand_gesture_control/hand_gesture_control_node.py#L64
     frames:
-      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.238, l_hip_roll: -0.08, l_hip_pitch: -0.036, l_ank_pitch: -0.047, l_ank_roll: -0.016, r_hip_yaw: 0.241, r_hip_roll: -0.068, r_hip_pitch: -0.057, r_ank_pitch: -0.046, r_ank_roll: -0.004, l_sho_pitch: -0.45, r_sho_pitch: 0.45}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.241, l_hip_roll: 0.068, l_hip_pitch: 0.057, l_ank_pitch: 0.046, l_ank_roll: 0.004, r_hip_yaw: -0.238, r_hip_roll: 0.08, r_hip_pitch: 0.036, r_ank_pitch: 0.047, r_ank_roll: 0.016, l_sho_pitch: 0.45, r_sho_pitch: -0.45}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.238, l_hip_roll: -0.08, l_hip_pitch: -0.036, l_ank_pitch: -0.047, l_ank_roll: -0.016, r_hip_yaw: 0.241, r_hip_roll: -0.068, r_hip_pitch: -0.057, r_ank_pitch: -0.046, r_ank_roll: -0.004, l_sho_pitch: -0.45, r_sho_pitch: 0.45}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.241, l_hip_roll: 0.068, l_hip_pitch: 0.057, l_ank_pitch: 0.046, l_ank_roll: 0.004, r_hip_yaw: -0.238, r_hip_roll: 0.08, r_hip_pitch: 0.036, r_ank_pitch: 0.047, r_ank_roll: 0.016, l_sho_pitch: 0.45, r_sho_pitch: -0.45}}
+      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.238, l_hip_roll: -0.08, l_hip_pitch: -0.036, l_ank_pitch: -0.047, l_ank_roll: -0.016, r_hip_yaw: 0.241, r_hip_roll: -0.068, r_hip_pitch: -0.057, r_ank_pitch: -0.046, r_ank_roll: -0.004, l_sho_pitch: -0.45, r_sho_pitch: -0.45, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.241, l_hip_roll: 0.068, l_hip_pitch: 0.057, l_ank_pitch: 0.046, l_ank_roll: 0.004, r_hip_yaw: -0.238, r_hip_roll: 0.08, r_hip_pitch: 0.036, r_ank_pitch: 0.047, r_ank_roll: 0.016, l_sho_pitch: 0.45, r_sho_pitch: 0.45, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.238, l_hip_roll: -0.08, l_hip_pitch: -0.036, l_ank_pitch: -0.047, l_ank_roll: -0.016, r_hip_yaw: 0.241, r_hip_roll: -0.068, r_hip_pitch: -0.057, r_ank_pitch: -0.046, r_ank_roll: -0.004, l_sho_pitch: -0.45, r_sho_pitch: -0.45, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.241, l_hip_roll: 0.068, l_hip_pitch: 0.057, l_ank_pitch: 0.046, l_ank_roll: 0.004, r_hip_yaw: -0.238, r_hip_roll: 0.08, r_hip_pitch: 0.036, r_ank_pitch: 0.047, r_ank_roll: 0.016, l_sho_pitch: 0.45, r_sho_pitch: 0.45, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 500, offsets_rad: {}}
   hand_open:
     description: >-
@@ -162,7 +173,7 @@ groups:
     vendor_source:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_tutorial/scripts/gait_control/gait_control_demo.py#L30
     frames:
-      - {time_ms: 600, offsets_rad: &hand_open_0 {l_sho_roll: 0.8, l_el_pitch: 0.4, l_gripper: 0.6, r_sho_roll: -0.8, r_el_pitch: 0.4, r_gripper: -0.6}}
+      - {time_ms: 600, offsets_rad: &hand_open_0 {l_sho_roll: -0.643, l_el_pitch: 0.5, l_gripper: 0.6, r_sho_roll: 0.643, r_el_pitch: -0.5, r_gripper: -0.6, l_el_yaw: 1.926, r_el_yaw: -1.926}}
       - {time_ms: 1000, offsets_rad: *hand_open_0}
       - {time_ms: 600, offsets_rad: {}}
   hand_back:
@@ -173,7 +184,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hurdles/hurdles_node.py#L53
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/climb_stairs/climb_stairs_node.py#L73
     frames:
-      - {time_ms: 600, offsets_rad: &hand_back_0 {l_sho_pitch: -0.5, r_sho_pitch: -0.5}}
+      - {time_ms: 600, offsets_rad: &hand_back_0 {l_sho_pitch: -0.5, r_sho_pitch: 0.5, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 1000, offsets_rad: *hand_back_0}
       - {time_ms: 600, offsets_rad: {}}
   raise_right_hand:
@@ -183,7 +194,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/cross_detect/cross_detect_node.py#L30
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/cross_detect/cross_detect_node.py#L165
     frames:
-      - {time_ms: 700, offsets_rad: &raise_right_hand_0 {r_sho_roll: -2.6}}
+      - {time_ms: 700, offsets_rad: &raise_right_hand_0 {r_sho_roll: 2.443, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 1000, offsets_rad: *raise_right_hand_0}
       - {time_ms: 700, offsets_rad: {}}
   left_shot:
@@ -194,13 +205,13 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_tutorial/scripts/gait_control/run_action_demo.py#L22
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/kick_ball/kick_ball_node.py#L20
     frames:
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.069, l_hip_roll: -0.253, l_hip_pitch: -0.177, l_knee: 0.361, l_ank_pitch: 0.192, l_ank_roll: -0.262, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.072, l_hip_roll: -0.262, l_hip_pitch: -0.09, l_knee: 0.422, l_ank_pitch: 0.341, l_ank_roll: -0.272, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 250, offsets_rad: {l_hip_yaw: -0.071, l_hip_roll: -0.261, l_hip_pitch: -0.513, l_knee: 0.287, l_ank_pitch: -0.218, l_ank_roll: -0.27, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.069, l_hip_roll: -0.253, l_hip_pitch: -0.177, l_knee: 0.361, l_ank_pitch: 0.192, l_ank_roll: -0.262, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.069, l_hip_roll: -0.253, l_hip_pitch: -0.177, l_knee: 0.361, l_ank_pitch: 0.192, l_ank_roll: -0.262, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.072, l_hip_roll: -0.262, l_hip_pitch: -0.09, l_knee: 0.422, l_ank_pitch: 0.341, l_ank_roll: -0.272, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 250, offsets_rad: {l_hip_yaw: -0.071, l_hip_roll: -0.261, l_hip_pitch: -0.513, l_knee: 0.287, l_ank_pitch: -0.218, l_ank_roll: -0.27, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.069, l_hip_roll: -0.253, l_hip_pitch: -0.177, l_knee: 0.361, l_ank_pitch: 0.192, l_ank_roll: -0.262, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: {}}
   right_shot:
     description: >-
@@ -209,13 +220,13 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_tutorial/scripts/gait_control/run_action_demo.py#L23
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/kick_ball/kick_ball_node.py#L21
     frames:
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.069, r_hip_roll: 0.253, r_hip_pitch: 0.177, r_knee: -0.361, r_ank_pitch: -0.192, r_ank_roll: 0.262}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.072, r_hip_roll: 0.262, r_hip_pitch: 0.09, r_knee: -0.422, r_ank_pitch: -0.341, r_ank_roll: 0.272}}
-      - {time_ms: 250, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.071, r_hip_roll: 0.261, r_hip_pitch: 0.513, r_knee: -0.287, r_ank_pitch: 0.218, r_ank_roll: 0.27}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.069, r_hip_roll: 0.253, r_hip_pitch: 0.177, r_knee: -0.361, r_ank_pitch: -0.192, r_ank_roll: 0.262}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.069, r_hip_roll: 0.253, r_hip_pitch: 0.177, r_knee: -0.361, r_ank_pitch: -0.192, r_ank_roll: 0.262, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.072, r_hip_roll: 0.262, r_hip_pitch: 0.09, r_knee: -0.422, r_ank_pitch: -0.341, r_ank_roll: 0.272, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 250, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.071, r_hip_roll: 0.261, r_hip_pitch: 0.513, r_knee: -0.287, r_ank_pitch: 0.218, r_ank_roll: 0.27, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.069, r_hip_roll: 0.253, r_hip_pitch: 0.177, r_knee: -0.361, r_ank_pitch: -0.192, r_ank_roll: 0.262, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: {}}
   climb_stairs:
     description: >-
@@ -226,18 +237,18 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/climb_stairs/climb_stairs_node.py#L21
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/climb_stairs/climb_stairs_node.py#L124
     frames:
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.272, r_hip_pitch: 0.245, r_knee: -0.506, r_ank_pitch: -0.27, r_ank_roll: 0.282}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.271, r_hip_pitch: 0.393, r_knee: -0.481, r_ank_pitch: -0.097, r_ank_roll: 0.281}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.272, r_hip_pitch: 0.245, r_knee: -0.506, r_ank_pitch: -0.27, r_ank_roll: 0.282}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.272, l_hip_pitch: -0.245, l_knee: 0.506, l_ank_pitch: 0.27, l_ank_roll: -0.282, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.271, l_hip_pitch: -0.393, l_knee: 0.481, l_ank_pitch: 0.097, l_ank_roll: -0.281, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.272, l_hip_pitch: -0.245, l_knee: 0.506, l_ank_pitch: 0.27, l_ank_roll: -0.282, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.272, r_hip_pitch: 0.245, r_knee: -0.506, r_ank_pitch: -0.27, r_ank_roll: 0.282, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.271, r_hip_pitch: 0.393, r_knee: -0.481, r_ank_pitch: -0.097, r_ank_roll: 0.281, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.074, r_hip_roll: 0.272, r_hip_pitch: 0.245, r_knee: -0.506, r_ank_pitch: -0.27, r_ank_roll: 0.282, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.272, l_hip_pitch: -0.245, l_knee: 0.506, l_ank_pitch: 0.27, l_ank_roll: -0.282, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.271, l_hip_pitch: -0.393, l_knee: 0.481, l_ank_pitch: 0.097, l_ank_roll: -0.281, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.272, l_hip_pitch: -0.245, l_knee: 0.506, l_ank_pitch: 0.27, l_ank_roll: -0.282, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: {}}
   descend_stairs:
     description: >-
@@ -248,18 +259,18 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/climb_stairs/climb_stairs_node.py#L22
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/climb_stairs/climb_stairs_node.py#L135
     frames:
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.064, r_hip_roll: 0.236, r_hip_pitch: 0.103, r_knee: -0.204, r_ank_pitch: -0.107, r_ank_roll: 0.245}}
-      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.065, l_hip_roll: 0.238, l_hip_pitch: -0.094, l_knee: 0.183, l_ank_pitch: 0.098, l_ank_roll: 0.246, r_hip_yaw: 0.074, r_hip_roll: 0.271, r_hip_pitch: 0.457, r_knee: -0.452, r_ank_pitch: -0.004, r_ank_roll: 0.281}}
-      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.064, r_hip_roll: 0.236, r_hip_pitch: 0.103, r_knee: -0.204, r_ank_pitch: -0.107, r_ank_roll: 0.245}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.059, r_hip_roll: 0.22, r_knee: 0.009, r_ank_pitch: 0.005, r_ank_roll: 0.227}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.064, l_hip_roll: -0.236, l_hip_pitch: -0.103, l_knee: 0.204, l_ank_pitch: 0.107, l_ank_roll: -0.245, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 500, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.271, l_hip_pitch: -0.457, l_knee: 0.452, l_ank_pitch: 0.004, l_ank_roll: -0.281, r_hip_yaw: -0.065, r_hip_roll: -0.238, r_hip_pitch: 0.094, r_knee: -0.183, r_ank_pitch: -0.098, r_ank_roll: -0.246}}
-      - {time_ms: 500, offsets_rad: {l_hip_yaw: -0.064, l_hip_roll: -0.236, l_hip_pitch: -0.103, l_knee: 0.204, l_ank_pitch: 0.107, l_ank_roll: -0.245, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.059, l_hip_roll: -0.22, l_knee: -0.009, l_ank_pitch: -0.005, l_ank_roll: -0.227, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.064, r_hip_roll: 0.236, r_hip_pitch: 0.103, r_knee: -0.204, r_ank_pitch: -0.107, r_ank_roll: 0.245, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.065, l_hip_roll: 0.238, l_hip_pitch: -0.094, l_knee: 0.183, l_ank_pitch: 0.098, l_ank_roll: 0.246, r_hip_yaw: 0.074, r_hip_roll: 0.271, r_hip_pitch: 0.457, r_knee: -0.452, r_ank_pitch: -0.004, r_ank_roll: 0.281, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 500, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.064, r_hip_roll: 0.236, r_hip_pitch: 0.103, r_knee: -0.204, r_ank_pitch: -0.107, r_ank_roll: 0.245, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.059, r_hip_roll: 0.22, r_knee: 0.009, r_ank_pitch: 0.005, r_ank_roll: 0.227, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.064, l_hip_roll: -0.236, l_hip_pitch: -0.103, l_knee: 0.204, l_ank_pitch: 0.107, l_ank_roll: -0.245, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 500, offsets_rad: {l_hip_yaw: -0.074, l_hip_roll: -0.271, l_hip_pitch: -0.457, l_knee: 0.452, l_ank_pitch: 0.004, l_ank_roll: -0.281, r_hip_yaw: -0.065, r_hip_roll: -0.238, r_hip_pitch: 0.094, r_knee: -0.183, r_ank_pitch: -0.098, r_ank_roll: -0.246, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 500, offsets_rad: {l_hip_yaw: -0.064, l_hip_roll: -0.236, l_hip_pitch: -0.103, l_knee: 0.204, l_ank_pitch: 0.107, l_ank_roll: -0.245, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.059, l_hip_roll: -0.22, l_knee: -0.009, l_ank_pitch: -0.005, l_ank_roll: -0.227, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: {}}
   hurdles:
     description: >-
@@ -269,18 +280,18 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hurdles/hurdles_node.py#L19
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/hurdles/hurdles_node.py#L101
     frames:
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.081, r_hip_roll: 0.294, r_hip_pitch: 0.308, r_knee: -0.641, r_ank_pitch: -0.344, r_ank_roll: 0.305}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.08, r_hip_roll: 0.293, r_hip_pitch: 0.539, r_knee: -0.586, r_ank_pitch: -0.058, r_ank_roll: 0.304}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.081, r_hip_roll: 0.294, r_hip_pitch: 0.308, r_knee: -0.641, r_ank_pitch: -0.344, r_ank_roll: 0.305}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223}}
-      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.081, l_hip_roll: -0.294, l_hip_pitch: -0.308, l_knee: 0.641, l_ank_pitch: 0.344, l_ank_roll: -0.305, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.08, l_hip_roll: -0.293, l_hip_pitch: -0.539, l_knee: 0.586, l_ank_pitch: 0.058, l_ank_roll: -0.304, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.081, l_hip_roll: -0.294, l_hip_pitch: -0.308, l_knee: 0.641, l_ank_pitch: 0.344, l_ank_roll: -0.305, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
-      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.081, r_hip_roll: 0.294, r_hip_pitch: 0.308, r_knee: -0.641, r_ank_pitch: -0.344, r_ank_roll: 0.305, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.08, r_hip_roll: 0.293, r_hip_pitch: 0.539, r_knee: -0.586, r_ank_pitch: -0.058, r_ank_roll: 0.304, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.081, r_hip_roll: 0.294, r_hip_pitch: 0.308, r_knee: -0.641, r_ank_pitch: -0.344, r_ank_roll: 0.305, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.06, r_hip_roll: 0.222, r_hip_pitch: 0.02, r_knee: -0.029, r_ank_pitch: -0.014, r_ank_roll: 0.23, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: 0.058, l_hip_roll: 0.214, l_hip_pitch: 0.036, l_knee: -0.09, l_ank_pitch: -0.046, l_ank_roll: 0.222, r_hip_yaw: 0.058, r_hip_roll: 0.216, r_hip_pitch: -0.025, r_knee: 0.067, r_ank_pitch: 0.036, r_ank_roll: 0.223, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 600, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.081, l_hip_roll: -0.294, l_hip_pitch: -0.308, l_knee: 0.641, l_ank_pitch: 0.344, l_ank_roll: -0.305, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.08, l_hip_roll: -0.293, l_hip_pitch: -0.539, l_knee: 0.586, l_ank_pitch: 0.058, l_ank_roll: -0.304, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.081, l_hip_roll: -0.294, l_hip_pitch: -0.308, l_knee: 0.641, l_ank_pitch: 0.344, l_ank_roll: -0.305, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 300, offsets_rad: {l_hip_yaw: -0.06, l_hip_roll: -0.222, l_hip_pitch: -0.02, l_knee: 0.029, l_ank_pitch: 0.014, l_ank_roll: -0.23, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_yaw: -0.058, l_hip_roll: -0.216, l_hip_pitch: 0.025, l_knee: -0.067, l_ank_pitch: -0.036, l_ank_roll: -0.223, r_hip_yaw: -0.058, r_hip_roll: -0.214, r_hip_pitch: -0.036, r_knee: 0.09, r_ank_pitch: 0.046, r_ank_roll: -0.222, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: {}}
   lie_to_stand:
     description: >-
@@ -291,7 +302,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/fall_rise/fall_rise_node.py#L23
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/fall_rise/fall_rise_node.py#L159
     frames:
-      - {time_ms: 800, offsets_rad: &lie_to_stand_0 {l_hip_roll: 0.004, l_hip_pitch: -0.263, l_knee: 0.568, l_ank_pitch: 0.305, l_ank_roll: 0.005, r_hip_roll: -0.004, r_hip_pitch: 0.263, r_knee: -0.568, r_ank_pitch: -0.305, r_ank_roll: -0.005, l_sho_pitch: 0.5, l_el_yaw: -0.6, r_sho_pitch: 0.5, r_el_yaw: 0.6}}
+      - {time_ms: 800, offsets_rad: &lie_to_stand_0 {l_hip_roll: 0.004, l_hip_pitch: -0.263, l_knee: 0.568, l_ank_pitch: 0.305, l_ank_roll: 0.005, r_hip_roll: -0.004, r_hip_pitch: 0.263, r_knee: -0.568, r_ank_pitch: -0.305, r_ank_roll: -0.005, l_sho_pitch: 0.5, l_el_yaw: 1.326, r_sho_pitch: -0.5, r_el_yaw: -1.326, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 500, offsets_rad: *lie_to_stand_0}
       - {time_ms: 1000, offsets_rad: {}}
   recline_to_stand:
@@ -303,7 +314,7 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/fall_rise/fall_rise_node.py#L24
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/fall_rise/fall_rise_node.py#L162
     frames:
-      - {time_ms: 800, offsets_rad: &recline_to_stand_0 {l_hip_roll: 0.004, l_hip_pitch: -0.263, l_knee: 0.568, l_ank_pitch: 0.305, l_ank_roll: 0.005, r_hip_roll: -0.004, r_hip_pitch: 0.263, r_knee: -0.568, r_ank_pitch: -0.305, r_ank_roll: -0.005, l_sho_pitch: -0.5, r_sho_pitch: -0.5}}
+      - {time_ms: 800, offsets_rad: &recline_to_stand_0 {l_hip_roll: 0.004, l_hip_pitch: -0.263, l_knee: 0.568, l_ank_pitch: 0.305, l_ank_roll: 0.005, r_hip_roll: -0.004, r_hip_pitch: 0.263, r_knee: -0.568, r_ank_pitch: -0.305, r_ank_roll: -0.005, l_sho_pitch: -0.5, r_sho_pitch: 0.5, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 500, offsets_rad: *recline_to_stand_0}
       - {time_ms: 1000, offsets_rad: {}}
   move_up:
@@ -314,9 +325,9 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/autonomous_transport/autonomous_transport_node.py#L28
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/autonomous_transport/autonomous_transport_node.py#L303
     frames:
-      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, l_gripper: 0.6, r_sho_pitch: 0.5, r_el_yaw: 0.7, r_gripper: -0.6}}
-      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, r_sho_pitch: 0.5, r_el_yaw: 0.7}}
-      - {time_ms: 700, offsets_rad: &move_up_2 {l_sho_pitch: 0.5, l_el_yaw: -1.5, r_sho_pitch: 0.5, r_el_yaw: 1.5}}
+      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, l_gripper: 0.6, r_sho_pitch: -0.5, r_el_yaw: -1.226, r_gripper: -0.6, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, r_sho_pitch: -0.5, r_el_yaw: -1.226, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 700, offsets_rad: &move_up_2 {l_sho_pitch: 0.5, l_el_yaw: 0.426, r_sho_pitch: -0.5, r_el_yaw: -0.426, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 800, offsets_rad: *move_up_2}
       - {time_ms: 600, offsets_rad: {}}
   put_down:
@@ -327,9 +338,9 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/autonomous_transport/autonomous_transport_node.py#L29
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/autonomous_transport/autonomous_transport_node.py#L308
     frames:
-      - {time_ms: 600, offsets_rad: {l_sho_pitch: 0.5, l_el_yaw: -1.4, r_sho_pitch: 0.5, r_el_yaw: 1.4}}
-      - {time_ms: 800, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, r_sho_pitch: 0.5, r_el_yaw: 0.7}}
-      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, l_gripper: 0.6, r_sho_pitch: 0.5, r_el_yaw: 0.7, r_gripper: -0.6}}
+      - {time_ms: 600, offsets_rad: {l_sho_pitch: 0.5, l_el_yaw: 0.526, r_sho_pitch: -0.5, r_el_yaw: -0.526, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 800, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, r_sho_pitch: -0.5, r_el_yaw: -1.226, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, l_gripper: 0.6, r_sho_pitch: -0.5, r_el_yaw: -1.226, r_gripper: -0.6, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 800, offsets_rad: {}}
   place_block:
     description: >-
@@ -339,8 +350,8 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L43
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L255
     frames:
-      - {time_ms: 700, offsets_rad: {l_hip_yaw: 0.004, l_hip_pitch: -0.263, l_knee: -0.052, l_ank_pitch: -0.065, r_hip_yaw: -0.004, r_hip_pitch: 0.263, r_knee: 0.052, r_ank_pitch: 0.065, l_sho_pitch: 0.5, l_el_yaw: -0.6, r_sho_pitch: 0.5, r_el_yaw: 0.6, head_tilt: -0.3}}
-      - {time_ms: 400, offsets_rad: &place_block_1 {l_hip_yaw: 0.004, l_hip_pitch: -0.263, l_knee: -0.052, l_ank_pitch: -0.065, r_hip_yaw: -0.004, r_hip_pitch: 0.263, r_knee: 0.052, r_ank_pitch: 0.065, l_sho_pitch: 0.5, l_el_yaw: -0.6, l_gripper: 0.6, r_sho_pitch: 0.5, r_el_yaw: 0.6, r_gripper: -0.6, head_tilt: -0.3}}
+      - {time_ms: 700, offsets_rad: {l_hip_yaw: 0.004, l_hip_pitch: -0.263, l_knee: -0.052, l_ank_pitch: -0.065, r_hip_yaw: -0.004, r_hip_pitch: 0.263, r_knee: 0.052, r_ank_pitch: 0.065, l_sho_pitch: 0.5, l_el_yaw: 1.326, r_sho_pitch: -0.5, r_el_yaw: -1.326, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 400, offsets_rad: &place_block_1 {l_hip_yaw: 0.004, l_hip_pitch: -0.263, l_knee: -0.052, l_ank_pitch: -0.065, r_hip_yaw: -0.004, r_hip_pitch: 0.263, r_knee: 0.052, r_ank_pitch: 0.065, l_sho_pitch: 0.5, l_el_yaw: 1.326, l_gripper: 0.6, r_sho_pitch: -0.5, r_el_yaw: -1.326, r_gripper: -0.6, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 400, offsets_rad: *place_block_1}
       - {time_ms: 700, offsets_rad: {}}
   right_hand_put_block:
@@ -351,8 +362,8 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_sort/color_sort_node.py#L20
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_sort/color_sort_node.py#L104
     frames:
-      - {time_ms: 600, offsets_rad: {r_sho_pitch: 0.5, r_el_yaw: 0.9, head_tilt: -0.3}}
-      - {time_ms: 400, offsets_rad: &right_hand_put_block_1 {r_sho_pitch: 0.5, r_el_yaw: 0.9, r_gripper: -0.6, head_tilt: -0.3}}
+      - {time_ms: 600, offsets_rad: {r_sho_pitch: -0.5, r_el_yaw: -1.026, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 400, offsets_rad: &right_hand_put_block_1 {r_sho_pitch: -0.5, r_el_yaw: -1.026, r_gripper: -0.6, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 400, offsets_rad: *right_hand_put_block_1}
       - {time_ms: 600, offsets_rad: {}}
   left_hand_put_block:
@@ -362,8 +373,8 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_sort/color_sort_node.py#L21
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/color_sort/color_sort_node.py#L124
     frames:
-      - {time_ms: 600, offsets_rad: {l_sho_pitch: 0.5, l_el_yaw: -0.9, head_tilt: -0.3}}
-      - {time_ms: 400, offsets_rad: &left_hand_put_block_1 {l_sho_pitch: 0.5, l_el_yaw: -0.9, l_gripper: 0.6, head_tilt: -0.3}}
+      - {time_ms: 600, offsets_rad: {l_sho_pitch: 0.5, l_el_yaw: 1.026, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: &left_hand_put_block_1 {l_sho_pitch: 0.5, l_el_yaw: 1.026, l_gripper: 0.6, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 400, offsets_rad: *left_hand_put_block_1}
       - {time_ms: 600, offsets_rad: {}}
   crawl_left:
@@ -374,9 +385,9 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L41
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L223
     frames:
-      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, l_gripper: 0.6, head_tilt: -0.3}}
-      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: -0.7, head_tilt: -0.3}}
-      - {time_ms: 700, offsets_rad: &crawl_left_2 {l_sho_pitch: 0.5, l_el_yaw: -1.5}}
+      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, l_gripper: 0.6, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, l_sho_pitch: 0.5, l_el_yaw: 1.226, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
+      - {time_ms: 700, offsets_rad: &crawl_left_2 {l_sho_pitch: 0.5, l_el_yaw: 0.426, l_sho_roll: 0.157, l_el_pitch: 0.1, r_sho_roll: -0.157, r_el_pitch: -0.1, r_el_yaw: -1.926}}
       - {time_ms: 600, offsets_rad: *crawl_left_2}
       - {time_ms: 600, offsets_rad: {}}
   crawl_right:
@@ -386,8 +397,8 @@ groups:
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L42
       - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/visual_patrol_pick_up/visual_patrol_pick_up_node.py#L235
     frames:
-      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, r_sho_pitch: 0.5, r_el_yaw: 0.7, r_gripper: -0.6, head_tilt: -0.3}}
-      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, r_sho_pitch: 0.5, r_el_yaw: 0.7, head_tilt: -0.3}}
-      - {time_ms: 700, offsets_rad: &crawl_right_2 {r_sho_pitch: 0.5, r_el_yaw: 1.5}}
+      - {time_ms: 700, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, r_sho_pitch: -0.5, r_el_yaw: -1.226, r_gripper: -0.6, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 400, offsets_rad: {l_hip_pitch: -0.197, l_knee: 0.422, l_ank_pitch: 0.226, r_hip_pitch: 0.197, r_knee: -0.422, r_ank_pitch: -0.226, r_sho_pitch: -0.5, r_el_yaw: -1.226, head_tilt: -0.3, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1}}
+      - {time_ms: 700, offsets_rad: &crawl_right_2 {r_sho_pitch: -0.5, r_el_yaw: -0.426, l_sho_roll: 0.157, l_el_pitch: 0.1, l_el_yaw: 1.926, r_sho_roll: -0.157, r_el_pitch: -0.1}}
       - {time_ms: 600, offsets_rad: *crawl_right_2}
       - {time_ms: 600, offsets_rad: {}}

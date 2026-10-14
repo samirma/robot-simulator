@@ -27,8 +27,17 @@ ROS2_TYPE = {
 NAME = re.compile(r"^/[A-Za-z0-9_/~]*$")
 #: Message types that carry a std_msgs/Header: their `out` rows record the frame_id (SCHEMA.md).
 STAMPED = {"Image", "CompressedImage", "CameraInfo", "LaserScan", "PointCloud", "PointCloud2", "Imu",
-           "MagneticField", "Range", "JointState", "Odometry", "OccupancyGrid", "Path", "PoseStamped",
-           "PoseWithCovarianceStamped", "PointStamped", "PoseArray", "Marker"}
+           "MagneticField", "Range", "JointState", "Odometry", "OccupancyGrid", "OccupancyGridUpdate", "Path",
+           "PoseStamped", "PoseWithCovarianceStamped", "PointStamped", "PolygonStamped", "PoseArray", "Marker",
+           "Joy", "DiagnosticArray", "GoalStatusArray", "Packet", "Sbus", "Metadata", "RGBD", "ArmStatus",
+           "JointMotorState"}
+#: ROS 1 actionlib's wrapped action messages (<Action>ActionGoal, ...Feedback, ...Result) carry a header too.
+STAMPED_SUFFIXES = ("ActionGoal", "ActionFeedback", "ActionResult")
+
+
+def _stamped(t) -> bool:
+    leaf = str(t or "").rsplit("/", 1)[-1]
+    return leaf in STAMPED or leaf.endswith(STAMPED_SUFFIXES)
 BOOT_ROW_KEYS = {"source", "path", "role"}
 FEEDBACK_KEYS = {"name", "field", "notes"}
 
@@ -61,6 +70,145 @@ def _pose_ok(row) -> bool:
 
 def _rate_ok(r) -> bool:
     return r == "non_periodic" or (_is_num(r) and r > 0)
+
+
+COMMAND_KEYS = {"fields", "watchdog", "stop", "notes"}
+
+
+def motion_endpoints(doc: dict) -> set:
+    """Every recorded endpoint a motion commands or stops with (`command`, its `alternative` and
+    `also` where they name an endpoint, and `stop`): their units, limits and watchdog are the
+    motion's (SCHEMA.md, Command inputs). Prose naming other endpoints does not count."""
+    names = {r.get("name") for k in ("topics", "services", "actions") for r in doc.get(k) or []
+             if isinstance(r, dict)}
+    out = set()
+    for m in doc.get("motions") or []:
+        if not isinstance(m, dict):
+            continue
+        cmd = m.get("command") or {}
+        out.add(cmd.get("name"))
+        for k in ("alternative", "also"):
+            v = cmd.get(k)
+            for x in (v if isinstance(v, list) else [v]):
+                out.add(x.get("name") if isinstance(x, dict) else x)
+        if isinstance(m.get("stop"), dict):
+            out.add(m["stop"].get("name"))
+    return out & names
+
+
+def _check_watchdog(e: "_Errors", w: str, wd) -> None:
+    """A command's watchdog (SCHEMA.md, motions[].watchdog): measured on the real robot (method,
+    date, and the interval when present) or, until then, derived from the pinned sources and
+    labelled so (method says "derived from source", "not measured"; source lines cited)."""
+    if not e.need(isinstance(wd, dict), f"{w} missing"):
+        return
+    if e.need(isinstance(wd.get("present"), bool), f"{w}.present must be a bool"):
+        if wd["present"]:
+            e.need(_is_num(wd.get("interval_s")) and wd["interval_s"] > 0,
+                   f"{w}.interval_s must be a number when present")
+    e.need(wd.get("basis") in ("source", "measured"), f"{w}.basis must be source|measured")
+    method = wd.get("method")
+    e.need(isinstance(method, str) and method, f"{w}.method missing")
+    e.need(wd.get("date") is not None, f"{w}.date missing")
+    if wd.get("basis") == "source":
+        text = str(method).lower()
+        e.need("derived from" in text and "source" in text and "not measured" in text,
+               f"{w}: a watchdog derived from source is labelled 'derived from source, not measured' "
+               "in its method (SCHEMA.md)")
+        e.need(bool(wd.get("source")), f"{w}: a watchdog derived from source cites its source lines")
+
+
+#: rcl_interfaces ParameterType names a descriptor's `type` takes, and the YAML value each one holds.
+PARAM_TYPES = {"bool": bool, "integer": int, "double": (int, float), "string": str, "byte_array": list,
+               "bool_array": list, "integer_array": list, "double_array": list, "string_array": list}
+DESCRIPTOR_KEYS = {"type", "description", "additional_constraints", "read_only", "dynamic_typing",
+                   "integer_range", "floating_point_range", "basis", "source", "notes"}
+
+
+def _check_descriptor(e: "_Errors", w: str, d, value) -> None:
+    """parameters[].descriptor (SCHEMA.md, ROS 2): the ParameterDescriptor the node declares the
+    parameter with, keyed as rcl_interfaces names it; a range is {from_value, to_value, step} and
+    holds the boot value; an estimated descriptor (a range the device supplies) says why and cites
+    its source."""
+    if not e.need(isinstance(d, dict) and set(d) <= DESCRIPTOR_KEYS,
+                  f"{w} must be a map of {sorted(DESCRIPTOR_KEYS)}"):
+        return
+    e.need(d.get("type") in PARAM_TYPES, f"{w}.type must be one of {sorted(PARAM_TYPES)}")
+    for k in ("read_only", "dynamic_typing"):
+        e.need(isinstance(d.get(k), bool), f"{w}.{k} must be a bool")
+    for k in ("description", "additional_constraints"):
+        e.need(k not in d or isinstance(d[k], str), f"{w}.{k} must be a string")
+    ranges = [k for k in ("integer_range", "floating_point_range") if k in d]
+    e.need(len(ranges) <= 1, f"{w}: at most one of integer_range and floating_point_range")
+    for k in ranges:
+        r = d[k]
+        if not e.need(isinstance(r, dict) and set(r) == {"from_value", "to_value", "step"}
+                      and all(_is_num(x) for x in r.values()) and r["from_value"] <= r["to_value"]
+                      and r["step"] >= 0, f"{w}.{k} must be {{from_value, to_value, step}}, from <= to, step >= 0"):
+            continue
+        if _is_num(value):
+            e.need(r["from_value"] - 1e-9 <= value <= r["to_value"] + 1e-9,
+                   f"{w}.{k}: the recorded value {value} is outside [{r['from_value']}, {r['to_value']}]")
+    e.need(d.get("basis", "source") in ("source", "estimate"), f"{w}.basis must be source or estimate")
+    if d.get("basis") == "estimate":
+        e.need(isinstance(d.get("notes"), str) and "estimate" in d["notes"].lower() and bool(d.get("source")),
+               f"{w}: an estimated descriptor says so, and why, in its notes and cites its source")
+
+
+def _movable_joints(urdf_path: Path) -> set:
+    import xml.etree.ElementTree as ET
+
+    return {j.get("name") for j in ET.parse(urdf_path).getroot().iter("joint")
+            if j.get("type") in ("revolute", "continuous", "prismatic")}
+
+
+def _check_joint_directions(e: "_Errors", p: str, rows, urdf_path: Path, src_ids: set) -> None:
+    """model.joint_directions (SCHEMA.md): rows {joints, direction +-1, basis, source?, notes?},
+    every movable URDF joint in exactly one row; a row that is not an estimate cites its
+    sources (pinned URLs or recorded source ids), an estimate says why in its notes."""
+    w = f"{p}: model.joint_directions"
+    if not e.need(isinstance(rows, list) and rows, f"{w} must be a non-empty list of rows"):
+        return
+    seen = []
+    for i, r in enumerate(rows):
+        wi = f"{w}[{i}]"
+        if not e.need(isinstance(r, dict) and set(r) <= {"joints", "direction", "basis", "source", "notes"},
+                      f"{wi} must be a {{joints, direction, basis, source?, notes?}} row"):
+            continue
+        joints = r.get("joints")
+        e.need(isinstance(joints, list) and joints and all(isinstance(j, str) for j in joints),
+               f"{wi}.joints must be a list of joint names")
+        seen += joints if isinstance(joints, list) else []
+        e.need(r.get("direction") in (1, -1) and not isinstance(r.get("direction"), bool),
+               f"{wi}.direction must be 1 or -1")
+        e.need(r.get("basis") in BASES - {"uncalibrated"}, f"{wi}.basis must be source|manufacturer|measured|estimate")
+        srcs = r.get("source")
+        srcs = [srcs] if isinstance(srcs, str) else srcs
+        if r.get("basis") == "estimate":
+            e.need(isinstance(r.get("notes"), str) and "estimate" in r["notes"].lower(),
+                   f"{wi}: an estimated direction says so, and why, in its notes")
+        else:
+            e.need(isinstance(srcs, list) and srcs, f"{wi} ({r.get('basis')}) cites no source")
+        for s in srcs or []:
+            e.need(isinstance(s, str) and (s in src_ids or re.match(r"^https?://", s) and
+                                           ("/blob/" not in s or re.search(r"/blob/[0-9a-f]{7,40}/", s))),
+                   f"{wi}: source {s!r} is not a recorded source id or a pinned URL")
+    dup = sorted({j for j in seen if seen.count(j) > 1})
+    e.need(not dup, f"{w}: joints in more than one row: {dup}")
+    try:
+        movable = _movable_joints(urdf_path)
+    except (OSError, Exception) as exc:  # noqa: BLE001
+        e.append(f"{w}: cannot read the URDF {urdf_path.name}: {exc}")
+        return
+    e.need(set(seen) == movable,
+           f"{w}: must list every movable URDF joint once (missing {sorted(movable - set(seen))}, "
+           f"unknown {sorted(set(seen) - movable)})")
+
+
+def joint_directions(doc: dict) -> dict:
+    """{joint: +-1} from a record's model.joint_directions (empty when it has none)."""
+    return {j: int(r["direction"]) for r in (doc.get("model") or {}).get("joint_directions") or []
+            for j in r.get("joints") or []}
 
 
 def validate(path: str | Path) -> list[str]:
@@ -101,6 +249,7 @@ def validate(path: str | Path) -> list[str]:
         for k in ("id", "url", "revision", "role"):
             e.need(isinstance(s.get(k), str) and s[k], f"{w}.{k} missing")
         src_ids.add(s.get("id"))
+        _check_web_page_source(e, f"{w} ({s.get('id')})", s)
     e.need(src_ids, f"{p}: sources empty")
 
     # boot
@@ -183,6 +332,9 @@ def validate(path: str | Path) -> list[str]:
                f"{p}: model.robot_description.content must be prose or a {{file|generated}} map")
         e.need(isinstance(rd.get("differences_from_model"), list),
                f"{p}: model.robot_description.differences_from_model must be a list")
+    if "joint_directions" in model:
+        _check_joint_directions(e, p, model["joint_directions"], path.parent / str(model.get("urdf")),
+                                src_ids)
 
     # nodes
     node_names = set()
@@ -202,6 +354,21 @@ def validate(path: str | Path) -> list[str]:
         if "optional" in row:
             e.need(isinstance(row["optional"], bool), f"{w}.optional must be a bool")
 
+    param_keys = {(prm.get("node"), prm.get("name")) for prm in doc.get("parameters") or [] if isinstance(prm, dict)}
+
+    def _check_rate_parameter(w, row, publishers):
+        """An optional row whose rate is a parameter's value (the option enabling it sets it) records
+        rate: parameter and names that parameter of a publishing node in rate_parameter (SCHEMA.md)."""
+        if row.get("rate") != "parameter" and "rate_parameter" not in row:
+            return
+        e.need(row.get("rate") == "parameter" and row.get("optional") is True,
+               f"{w}: rate: parameter (with rate_parameter) is only for an optional row")
+        rp = row.get("rate_parameter")
+        known = any((n if dialect == "ros2" else None, rp) in param_keys or (None, rp) in param_keys
+                    or (n, rp) in param_keys for n in publishers)
+        e.need(isinstance(rp, str) and known,
+               f"{w}: rate_parameter {rp!r} is not a recorded parameter of a publishing node")
+
     # topics
     seen = set()
     for i, t in enumerate(doc.get("topics") or []):
@@ -213,14 +380,16 @@ def validate(path: str | Path) -> list[str]:
         seen.add(t.get("name"))
         e.need(_type_ok(dialect, "msg", t.get("type")), f"{w} ({t.get('name')}) bad type {t.get('type')!r}")
         e.need(t.get("direction") in ("in", "out"), f"{w} ({t.get('name')}) direction must be in|out")
-        e.need(_rate_ok(t.get("rate")), f"{w} ({t.get('name')}) rate must be Hz > 0 or non_periodic")
+        e.need(_rate_ok(t.get("rate")) or t.get("rate") == "parameter",
+               f"{w} ({t.get('name')}) rate must be Hz > 0 or non_periodic")
+        _check_rate_parameter(w, t, t.get("nodes") or [])
         if _is_num(t.get("rate")):
             e.need(t.get("rate_basis") in BASES, f"{w} ({t.get('name')}) rate_basis missing/invalid")
         nodes = t.get("nodes")
         e.need(isinstance(nodes, list) and nodes, f"{w} ({t.get('name')}) nodes missing")
         for n in nodes or []:
             e.need(n in node_names, f"{w} ({t.get('name')}) node {n} not in nodes")
-        if t.get("direction") == "out" and str(t.get("type", "")).rsplit("/", 1)[-1] in STAMPED:
+        if t.get("direction") == "out" and _stamped(t.get("type")):
             e.need(isinstance(t.get("frame_id"), str),
                    f"{w} ({t.get('name')}) carries a header but records no frame_id (\"\" when the publisher sets none)")
             if str(t.get("type", "")).endswith("/Odometry"):
@@ -258,6 +427,10 @@ def validate(path: str | Path) -> list[str]:
         k = (prm.get("node"), prm.get("name"))
         e.need(k not in seen, f"{w}: duplicate parameter {k}")
         seen.add(k)
+        if dialect == "ros2":
+            _check_descriptor(e, f"{w} ({prm.get('name')}) descriptor", prm.get("descriptor"), prm.get("value"))
+        else:
+            e.need("descriptor" not in prm, f"{w}: a ROS 1 parameter has no descriptor")
 
     for i, tf in enumerate(doc.get("tf") or []):
         w = f"{p}: tf[{i}]"
@@ -267,7 +440,8 @@ def validate(path: str | Path) -> list[str]:
             e.need(isinstance(tf.get(k), str) and tf[k], f"{w}.{k} missing")
         e.need(tf.get("publisher") in node_names, f"{w} publisher {tf.get('publisher')} not in nodes")
         e.need(isinstance(tf.get("static"), bool), f"{w}.static must be a bool")
-        e.need(_rate_ok(tf.get("rate")), f"{w}.rate must be Hz or non_periodic")
+        e.need(_rate_ok(tf.get("rate")) or tf.get("rate") == "parameter", f"{w}.rate must be Hz or non_periodic")
+        _check_rate_parameter(w, tf, [tf.get("publisher")])
         if tf.get("static"):
             e.need(_pose_ok(tf), f"{w} static transform needs xyz and rpy")
         e.need(tf.get("source"), f"{w} has no source")
@@ -311,23 +485,38 @@ def validate(path: str | Path) -> list[str]:
         else:
             e.need(isinstance(m.get("end_state"), str) and m["end_state"],
                    f"{w} ({mid}) end_state missing")
-        wd = m.get("watchdog") or {}
-        if e.need(isinstance(wd.get("present"), bool), f"{w} ({mid}) watchdog.present must be a bool"):
-            if wd["present"]:
-                e.need(_is_num(wd.get("interval_s")) and wd["interval_s"] > 0,
-                       f"{w} ({mid}) watchdog.interval_s must be a number when present")
-        e.need(wd.get("basis") in ("source", "measured"), f"{w} ({mid}) watchdog.basis must be source|measured")
-        e.need(isinstance(wd.get("method"), str) and wd["method"], f"{w} ({mid}) watchdog.method missing")
-        if wd.get("basis") == "source":
-            e.need("source" in str(wd.get("method")).lower(),
-                   f"{w} ({mid}) a watchdog derived from source says so in its method (SCHEMA.md)")
-        e.need(wd.get("date") is not None, f"{w} ({mid}) watchdog.date missing")
+        _check_watchdog(e, f"{w} ({mid}) watchdog", m.get("watchdog"))
         e.need("feedback" in m, f"{w} ({mid}) feedback missing (use [] and a note when none)")
         for j, fb in enumerate(m.get("feedback") or []):
             e.need(isinstance(fb, dict) and fb.get("name") in all_eps and isinstance(fb.get("field"), str)
                    and set(fb) <= FEEDBACK_KEYS,
                    f"{w} ({mid}) feedback[{j}] must be {{name, field, notes?}} with a recorded endpoint")
     e.need(motion_ids, f"{p}: motions empty")
+
+    in_motions = motion_endpoints(doc)
+    for key in ("topics", "services", "actions"):
+        for i, r in enumerate(doc.get(key) or []):
+            if not isinstance(r, dict) or "command" not in r:
+                continue
+            w = f"{p}: {key}[{i}] ({r.get('name')}) command"
+            e.need(key != "topics" or r.get("direction") == "in", f"{w}: only an `in` topic is a command input")
+            e.need(r.get("name") not in in_motions, f"{w}: the endpoint is a motion's command; record it there only")
+            c = r["command"]
+            if not e.need(isinstance(c, dict) and set(c) <= COMMAND_KEYS,
+                          f"{w} must be {{fields, watchdog, stop?, notes?}}"):
+                continue
+            fields = c.get("fields")
+            e.need(isinstance(fields, list), f"{w}.fields must be a list ([] for a request with no field)")
+            for j, f in enumerate(fields or []):
+                ok = isinstance(f, dict) and f.get("field") and "unit" in f and "min" in f and "max" in f
+                if e.need(ok and f.get("source"), f"{w}.fields[{j}] needs field, unit, min, max and source"):
+                    lo, hi = f["min"], f["max"]
+                    e.need(all(v is None or _is_num(v) for v in (lo, hi)) and
+                           (not (_is_num(lo) and _is_num(hi)) or lo <= hi),
+                           f"{w}.fields[{j}] min/max must be numbers (min <= max) or null")
+                    e.need(None not in (lo, hi) or bool(f.get("notes")),
+                           f"{w}.fields[{j}] an unbounded field says so in its notes")
+            _check_watchdog(e, f"{w}.watchdog", c.get("watchdog"))
 
     sensors = doc.get("sensors")
     if e.need(isinstance(sensors, dict), f"{p}: sensors missing"):
@@ -381,16 +570,91 @@ def validate(path: str | Path) -> list[str]:
         tol = (t or {}).get("tolerance") or {}
         e.need(_is_num(tol.get("absolute")) or _is_num(tol.get("relative")),
                f"{w} needs tolerance.absolute or tolerance.relative")
-        e.need((t or {}).get("basis") in ("manufacturer", "estimate", "measured", "source"),
-               f"{w}.basis missing")
+        e.need((t or {}).get("basis") in ("manufacturer", "estimate"),
+               f"{w}.basis must be manufacturer or estimate")
+        if (t or {}).get("basis") == "estimate":
+            e.need(isinstance(t.get("notes"), str) and t["notes"].strip(),
+                   f"{w} ({t.get('figure')}): an estimated tolerance gives its reason in notes")
     e.need(isinstance(doc.get("tolerances"), list), f"{p}: tolerances must be a list")
+
+    # citations: every source is a pinned URL, a zip-member reference or a recorded source id, and
+    # no URL outside sources[] is left unpinned (a web page is an archived copy in sources[])
+    src_urls = [s.get("url") for s in doc.get("sources") or [] if isinstance(s, dict) and s.get("url")]
+    for where, key, val in _strings(doc):
+        if where.startswith("sources["):
+            continue
+        if key == "source" or key.endswith("_source"):
+            if where == "model.urdf_source" and not re.match(r"^https?://", val):
+                continue    # prose: how a generated URDF was made (SCHEMA.md, model)
+            e.need(val in src_ids or "!/" in val or _pinned_url(val, src_urls),
+                   f"{p}: {where}: {val[:100]!r} is not a pinned URL, a zip-member reference or a recorded source id")
+        for url in re.findall(r"https?://[^\s'\"<>)\]]+", val):
+            e.need(_pinned_url(url, src_urls), f"{p}: {where}: unpinned URL {url[:100]}")
     return list(e)
+
+
+def _strings(o, where="", key=""):
+    """(path, key, string) of every string in a record."""
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from _strings(v, f"{where}.{k}" if where else str(k), str(k))
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            yield from _strings(v, f"{where}[{i}]", key)
+    elif isinstance(o, str):
+        yield where, key, o
+
+
+_PINNED = re.compile(r"^https?://(github\.com/[^/]+/[^/]+/(blob|raw|tree|commit)/[0-9a-f]{7,40}([/#]|$)"
+                     r"|raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{7,40}/"
+                     r"|web\.archive\.org/web/[0-9]{14}(id_)?/)")
+
+
+_ARCHIVED = re.compile(r"^https://web\.archive\.org/web/([0-9]{14})id_/https?://")
+#: hosts whose rows pin their own revision: a repository commit or tag, a Drive file (and its
+#: archive members), a Docker image tag
+_REVISIONED_HOSTS = {"github.com", "drive.google.com", "hub.docker.com"}
+
+
+def _check_web_page_source(e: "_Errors", w: str, s: dict) -> None:
+    """A sources[] row for a web page with no revision of its own is the Wayback Machine's raw
+    copy: url `https://web.archive.org/web/<timestamp>id_/<page>`, revision that timestamp, the
+    copy's sha256 and the retrieval date (SCHEMA.md, conventions). A repository, Drive file or
+    Docker image pins its own revision; a page built from a repository is pinned by that
+    repository's commit; a download is pinned by its file name and sha256."""
+    from urllib.parse import unquote, urlparse
+
+    url, rev = s.get("url"), s.get("revision")
+    if not (isinstance(url, str) and isinstance(rev, str)):
+        return
+    m = _ARCHIVED.match(url)
+    if m:
+        e.need(rev == m.group(1), f"{w}: an archived copy's revision is its snapshot timestamp")
+        e.need(re.fullmatch(r"[0-9a-f]{64}", str(s.get("sha256") or "")),
+               f"{w}: an archived copy records its sha256")
+        e.need(s.get("retrieved"), f"{w}: an archived copy records when it was retrieved")
+        return
+    parsed = urlparse(url)
+    name = unquote(parsed.path.rsplit("/", 1)[-1])
+    download = name == rev and "." in name and not name.lower().endswith((".html", ".htm"))
+    e.need(parsed.netloc in _REVISIONED_HOSTS or re.fullmatch(r"[0-9a-f]{7,40}", rev) or download,
+           f"{w}: a web page with no revision of its own is recorded as the Wayback Machine's raw "
+           f"copy (https://web.archive.org/web/<timestamp>id_/<page>), not {url[:90]} at {rev[:40]!r}")
+    if download:
+        e.need(re.fullmatch(r"[0-9a-f]{64}", str(s.get("sha256") or "")),
+               f"{w}: a download records its sha256")
+
+
+def _pinned_url(url: str, src_urls: list) -> bool:
+    """A URL pinned to a revision (a commit, an archived copy) or one a sources[] row records."""
+    return bool(_PINNED.match(url)) or any(url.rstrip("/") == u.rstrip("/") for u in src_urls)
 
 
 def validate_action_groups(path: str | Path) -> list[str]:
     """Check an estimated action-group file (`<id>/action_groups.yml`, SCHEMA.md) against its
     robot's interface file and URDF: every frame's joint targets (recorded init pose plus the
-    frame's offsets) stay inside the URDF joint limits."""
+    frame's offsets, the controller's angles) stay, on the URDF axes (model.joint_directions),
+    inside the URDF joint limits."""
     import xml.etree.ElementTree as ET
 
     path = Path(path)
@@ -415,6 +679,7 @@ def validate_action_groups(path: str | Path) -> list[str]:
     urdf = ET.parse(path.parent / iface["model"]["urdf"]).getroot()
     limits = {j.get("name"): (float(j.find("limit").get("lower")), float(j.find("limit").get("upper")))
               for j in urdf.iter("joint") if j.find("limit") is not None}
+    dirs = joint_directions(iface)
     # the servo map (optional): joint -> [servo id, init pulse, sign]; targets stay in 0-1000
     servos = doc.get("servos")
     if servos is not None:
@@ -450,8 +715,10 @@ def validate_action_groups(path: str | Path) -> list[str]:
                               f"{w}.frames[{i}]: {joint} is not a recorded init-pose joint with a URDF limit"):
                     continue
                 lo, hi = limits[joint]
-                e.need(lo <= pose[joint] + off <= hi,
-                       f"{w}.frames[{i}]: {joint} target {pose[joint] + off:.3f} outside the URDF limit [{lo}, {hi}]")
+                urdf_target = dirs.get(joint, 1) * (pose[joint] + off)
+                e.need(lo <= urdf_target <= hi,
+                       f"{w}.frames[{i}]: {joint} target {pose[joint] + off:.3f} (URDF {urdf_target:.3f}) "
+                       f"outside the URDF limit [{lo}, {hi}]")
                 if servos and joint in servos:
                     _, init, sign = servos[joint]
                     pulse = init + (pose[joint] + off) * sign * 1000 / math.radians(240)

@@ -29,6 +29,11 @@ M_ROLLER = 0.004     # estimate
 M_UP = 0.30          # top plate (base_up) estimate
 M_CHASSIS = M_TOTAL - M_UP - 4 * (M_HUB + N * M_ROLLER)
 WMAX = 0.9 / R       # manufacturer max speed 0.9 m/s over wheel radius
+# camera: the manufacturer's 65 deg viewing angle taken as the 640x480 image's diagonal (an
+# estimate, ros.yml sensors.cameras front_camera): f = 400 px / tan(32.5 deg), fovy its vertical
+CAM_W, CAM_H, CAM_DIAG_DEG = 640, 480, 65.0
+CAM_F = math.hypot(CAM_W, CAM_H) / 2 / math.tan(math.radians(CAM_DIAG_DEG / 2))
+CAM_FOVY = 2 * math.degrees(math.atan(CAM_H / 2 / CAM_F))
 
 # bottom-contact roller axis direction in the ground plane, (x, y) (see import.md)
 WHEELS = [
@@ -51,6 +56,17 @@ def box_inertia(m, a, b, c):
     return (m / 12 * (b * b + c * c), m / 12 * (a * a + c * c), m / 12 * (a * a + b * b))
 
 
+def rpy_quat(roll, pitch, yaw):
+    """The quaternion (w x y z) of a URDF / tf fixed-axis roll, pitch, yaw (Rz Ry Rx), at full
+    precision: MuJoCo's euler is intrinsic x-y-z, which differs from it for two non-zero angles."""
+    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
+    cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
+    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
+    q = (cr * cp * cy + sr * sp * sy, sr * cp * cy - cr * sp * sy,
+         cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy)
+    return " ".join("0" if v == 0 else repr(v) for v in q)
+
+
 lines = []
 w = lines.append
 w('<mujoco model="myagv">')
@@ -58,7 +74,8 @@ w('<!--')
 w('  DERIVED MODEL - not manufacturer-provided. Converted from the official myAGV.urdf')
 w('  (elephantrobotics/myagv_ros @ c71f3cc574e5ed1973a925238eabe88662cfa701, myagv_urdf/urdf/myAGV.urdf)')
 w('  with the adaptations listed in import.md: mecanum wheels with explicit passive rollers,')
-w('  sensor mounts from the boot launch, masses and collision geometry (estimates).')
+w('  sensor mounts from the boot launch, masses, collision geometry, contact, joint and actuator')
+w('  figures (estimates).')
 w('  Generated deterministically by the procedure in import.md; do not edit by hand.')
 w('-->')
 w('  <compiler angle="radian" meshdir="." autolimits="true"/>')
@@ -68,12 +85,14 @@ w('    <default class="myagv">')
 w('      <default class="visual">')
 w('        <geom type="mesh" group="2" contype="0" conaffinity="0" density="0"/>')
 w('      </default>')
+# contact (estimates, import.md): chassis and top-plate boxes sliding friction 0.8; the rollers,
+# collision geoms the scene cameras do not render, MuJoCo's default contact written out; solref,
+# solimp, margin and gap stay at MuJoCo's defaults
 w('      <default class="collision">')
 w('        <geom group="3" contype="1" conaffinity="0" condim="3" friction="0.8 0.005 0.0001" density="0"/>')
 w('      </default>')
 w('      <default class="roller">')
-# the rollers are the wheels' only visible surface: dark, as the real mecanum wheels are
-w('        <geom type="capsule" group="3" contype="1" conaffinity="0" condim="3" friction="1.0 0.005 0.0001" rgba="0.08 0.08 0.08 1"/>')
+w('        <geom type="capsule" group="3" contype="1" conaffinity="0" condim="3" friction="1.0 0.005 0.0001"/>')
 w('        <joint type="hinge" damping="1e-5" armature="1e-6" frictionloss="0"/>')
 w('      </default>')
 w('      <default class="wheel">')
@@ -86,13 +105,13 @@ w('')
 w('  <asset>')
 # Visual meshes: the official COLLADA files, one OBJ per COLLADA material, each with that
 # material's own colour (the meshes' own materials govern, as in RViz; the URDF <material>
-# "black" rgba 0.7 0.7 0 is used by no mesh without a material, so it is not used).
+# "black" rgba 0.7 0.7 0 is used by no mesh without a material, so it is not used). Both files
+# carry one material, near-white (diffuse 0.98) with emission 0, and nothing is added to it:
+# the real robot's mid-grey chassis (import.md, Appearance) is in no official asset.
 for name, parts in VIS.items():
     for p in parts:
         w('    <mesh name="%s_m%d" file="%s"/>' % (name, p["k"], p["obj"]))
-# the official mesh colour is white (0.98) on every part; the scene's lighting shades it gray,
-# so the body material also emits a little light to read as the real robot's white
-        w('    <material name="%s_m%d" rgba="%s" emission="0.35"/>' % (name, p["k"], f(*p["rgba"])))
+        w('    <material name="%s_m%d" rgba="%s"/>' % (name, p["k"], f(*p["rgba"])))
 w('  </asset>')
 w('')
 w('  <worldbody>')
@@ -104,12 +123,16 @@ for p in VIS["myagv_base"]:
     w('      <geom class="visual" mesh="myagv_base_m%d" material="myagv_base_m%d"/>' % (p["k"], p["k"]))
 w('      <geom class="collision" name="chassis" type="box" pos="%s" size="%s"/>' % (f(0.0065, -0.004, 0.0555), f(0.155, 0.080, 0.0355)))
 w('      <site name="laser_frame" pos="0.065 0 0.08" euler="0 0 3.14159265" size="0.01" group="4"/>')
-# static_transform_publisher args "0 0 0 0 3.14159 3.14159" = yaw 0, pitch 3.14159, roll 3.14159
-w('      <site name="imu_link" pos="0 0 0" euler="3.14159 3.14159 0" size="0.01" group="4"/>')
+# static_transform_publisher args "0 0 0 0 3.14159 3.14159" = yaw 0, pitch 3.14159, roll 3.14159,
+# the literal launch values as tf composes them (fixed axes)
+w('      <site name="imu_link" pos="0 0 0" quat="%s" size="0.01" group="4"/>' % rpy_quat(3.14159, 3.14159, 0.0))
 w('      <body name="camera_link" pos="0.13 0 0.131">')
-# The lens sits 4 cm ahead of the vendor's camera_link origin, beyond the front edge of the top
-# plate mesh (x 0.162): the body keeps the boot's base2camera_link pose, the lens clears the plate.
-w('        <camera name="camera_link" pos="0.04 0 0" xyaxes="0 -1 0 0 0 1" fovy="41.83" resolution="640 480"/>')
+# The lens is the record's estimated mount (ros.yml sensors.cameras front_camera): the camera
+# window of the official mesh myagv_base (a 6.25 mm hole in the chassis front face centred at
+# y -0.0042, z 0.0699), flush with that face (x 0.162), looking along +x as the boot's frame.
+# The body keeps the boot's base2camera_link pose, 61 mm above the window on the top plate.
+w('        <camera name="camera_link" pos="0.032 -0.004 -0.061" xyaxes="0 -1 0 0 0 1" fovy="%.10g" resolution="%d %d"/>'
+  % (CAM_FOVY, CAM_W, CAM_H))
 w('      </body>')
 w('      <body name="base_up">')
 w('        <joint name="base_up" type="hinge" axis="0 0 1"/>')

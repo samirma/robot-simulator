@@ -24,7 +24,8 @@ A case starts the engine's default scene with `simulator/kitchen.sh start --engi
 * `fleet_<profile>.txt` -- `robot_console/python.sh -m robot_console.fleet --expect` for
   the console profile naming the robot, if any;
 * `case.json` -- robot, engine, scene, placement, ports, readiness line, timestamps, host
-  load, the worktop objects staged and the scene objects cleared (arms), per-item results
+  load, the worktop objects staged and the scene objects cleared for them, at start and for
+  the arm (arms), per-item results
   and the verdict. Evidence collected while the simulation ran below real time (a completed
   10 s window below 0.90 overlapping the collection, from the control port's documented
   `rtf` operation asked since the collection's start; simulator spec §3 Timing) cannot
@@ -69,7 +70,7 @@ CONSOLE = REPO / "robot_console"
 DEFAULT_SCENES = {"molmospaces": "ithor:1", "robocasa": "robocasa:1-1"}
 ENGINES = list(DEFAULT_SCENES)
 #: The worktop objects staged around an arm on the worktop (simulator spec Terms, §2.3).
-WORKTOP_OBJECTS = ("apple", "banana", "bowl", "lemon", "mug", "plate")
+WORKTOP_OBJECTS = ("apple", "plate", "bowl", "mug", "tomato", "egg")
 
 # Harness heuristics: thresholds the harness judges by where the robot's record gives no
 # figure. They are not recorded acceptance bounds; the index lists them (HEURISTICS).
@@ -440,6 +441,29 @@ def choose_view(sp: SimPort, rid: str, mobile: bool, objects: Optional[Dict[str,
     if pick is None:
         return {"frame_robot": rid, "elevation": -30.0}
     return dict(pick[1], _clear_fraction=round(1 - pick[2], 3), _context_m=round(pick[3], 2))
+
+
+#: a cleared scene object is held 50 m under the scene (simulator spec §2.3)
+CLEARED_BELOW_M = 40.0
+
+
+def cleared_lists(sp: SimPort, row: dict) -> dict:
+    """The scene objects cleared for the six objects an arm stands among, from the documented
+    `scene` and `robots` answers (simulator/README.md): those the scene cleared for them at
+    start (`staging.scene.cleared`) and those cleared for this arm (the rest of its `robots`
+    row's `cleared`), and whether every one of them is held under the scene now (`bodies`)."""
+    sc = sp.call("scene")
+    at_start = list(((sc.get("staging") or {}).get("scene") or {}).get("cleared") or [])
+    named = list(row.get("cleared") or [])
+    names = at_start + [n for n in named if n not in at_start]
+    bodies = sp.call("bodies", names=names)["bodies"] if names else {}
+    floor = sc.get("floor_z") or 0.0
+    return {"cleared_at_start": at_start,
+            "cleared_for_arm": [n for n in named if n not in at_start],
+            "cleared_named_by_robots": set(at_start) <= set(named),
+            "cleared_held_under_scene": all(
+                (bodies.get(n) or {}).get("pos", [0, 0, 0])[2] < floor - CLEARED_BELOW_M
+                for n in names)}
 
 
 def objects_in_picture(sp: SimPort, view: dict, objects: Dict[str, str]) -> Dict[str, bool]:
@@ -1041,6 +1065,36 @@ def ainex_init_pose() -> Dict[str, float]:
     return {k: float(v) for k, v in param("ainex", "/ainex_controller/init_pose").items()}
 
 
+def ainex_joint_directions() -> Dict[str, int]:
+    """The direction of every AiNex joint, as its record states it (robots_specs/ainex/ros.yml
+    model.joint_directions): URDF joint angle = direction x the controller's angle. The init
+    pose, the action-group frames and the head commands are the controller's angles; the control
+    port reads the URDF joints. A record that stops giving every joint of the init pose one
+    direction of +-1 fails the motions that need it, naming the change."""
+    rows = (interface("ainex").get("model") or {}).get("joint_directions") or []
+    out: Dict[str, int] = {}
+    for r in rows:
+        d = r.get("direction")
+        if d not in (1, -1):
+            raise ValueError(f"robots_specs/ainex/ros.yml model.joint_directions gives {r.get('joints')} the "
+                             f"direction {d!r}, not +-1; update the AiNex judgement")
+        for j in r.get("joints") or []:
+            if j in out:
+                raise ValueError(f"robots_specs/ainex/ros.yml model.joint_directions names {j} twice")
+            out[j] = int(d)
+    missing = [j for j in ainex_init_pose() if j not in out]
+    if missing:
+        raise ValueError("robots_specs/ainex/ros.yml model.joint_directions gives no direction for "
+                         f"{missing}; update the AiNex judgement")
+    return out
+
+
+def ainex_controller_angles(readings: Dict[str, float], directions: Dict[str, int]) -> Dict[str, float]:
+    """Control-port joint readings (URDF angles) as the controller's angles: direction x reading
+    (a direction of +-1 is its own inverse). Joints without a recorded direction are left out."""
+    return {j: directions[j] * float(v) for j, v in readings.items() if j in directions}
+
+
 def ainex_group_frames(cmd: dict, name: str) -> List[tuple]:
     """The frames `[(time ms, {joint: offset rad})]` of the record's estimated action group
     `name` (robots_specs/ainex/<motions[action_group].command.estimated_groups>; offsets
@@ -1098,7 +1152,8 @@ def ainex_standing_height(tol: dict) -> tuple:
 
 def ainex_play_and_judge(sample, frames: List[tuple], init: Dict[str, float], lim: float) -> dict:
     """Judge an action group while it plays from control-port joint readings (`sample()`:
-    joint -> position; the interface records no feedback for it): read every AG_SAMPLE_S s
+    joint -> position in the controller's angles, as the frames and the init pose are; the
+    interface records no feedback for it): read every AG_SAMPLE_S s
     until every held frame target (ainex_held_targets) has been reached and every joint of
     the recorded init pose has been still for AG_QUIET_S s after the frames' time, or until
     the frames' time plus AG_MARGIN_S. Passes when each held target was reached within the
@@ -1201,7 +1256,8 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                         ok = True
                         break
                     prev = cur
-                sim = ctx.joints()[joint]
+                # the sim-port reading (URDF angle) as the controller's angle, as commanded
+                sim = ainex_controller_angles(ctx.joints(), ainex_joint_directions())[joint]
                 problems = []
                 if err > lim:
                     problems.append(f"{joint}: {pulse_to_rad(cur):.4f} rad vs {ex['position']} (> {lim})")
@@ -1214,7 +1270,9 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                         "commanded": {joint: ex["position"]},
                         "before_pulse": before, "measured_pulse": cur,
                         "measured": {joint: round(pulse_to_rad(cur), 4)}, "error": round(err, 4),
-                        "sim_readings_crosscheck": {joint: round(sim, 4)},
+                        "sim_readings_crosscheck": {joint: round(sim, 4),
+                                                    "note": "sim-port URDF reading x model.joint_directions "
+                                                            "(the controller's angle); not judged"},
                         "bound": {"figure": t_head["figure"], "tolerance": t_head["tolerance"],
                                   "rule": "servo position (pulse-500)*0.24 deg within the absolute tolerance "
                                           f"after the move time, then still (<= {HEAD_STILL_PULSES} pulse over "
@@ -1327,16 +1385,19 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
             msg = dict(cmd["smoke_example"])
             basis = cmd.get("smoke_example_basis")
             groups_file = f"robots_specs/ainex/{cmd['estimated_groups']}" if cmd.get("estimated_groups") else None
-            # the group's frames and the init pose, from the record
+            # the group's frames and the init pose, from the record: the controller's angles,
+            # to which the control port's URDF joint readings are turned by the recorded
+            # joint directions
             frames = ainex_group_frames(cmd, msg["data"])
             init = ainex_init_pose()
+            dirs = ainex_joint_directions()
             lim = t_ag["tolerance"]["absolute"]
             body, standing = ainex_standing_height(t_stand)
             lim_h = t_stand["tolerance"]["absolute"]
             rb.advertise(ag["command"]["name"], ag["command"]["type"])
             time.sleep(0.8)
             rb.publish(ag["command"]["name"], msg)
-            rec = ainex_play_and_judge(ctx.joints, frames, init, lim)
+            rec = ainex_play_and_judge(lambda: ainex_controller_angles(ctx.joints(), dirs), frames, init, lim)
             problems = rec.pop("problems")
             # standing at the init pose: the body's recorded standing height above the floor
             floor_z = float(ctx.sp.call("hello")["floor_z"])
@@ -1355,6 +1416,11 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                              if basis == "estimate" else f"the record's smoke example ({basis})"),
                     "feedback": "none on the wire (interface feedback: []); judged by sim-port joint readings "
                                 "and the body's pose",
+                    "readings": "sim-port joint readings are URDF joint angles; each is judged as the "
+                                "controller's angle, direction x reading (model.joint_directions), as the "
+                                "frames and the init pose are",
+                    "joint_directions": {"source": "robots_specs/ainex/ros.yml model.joint_directions",
+                                         "negative": sorted(j for j, d in dirs.items() if d < 0)},
                     "frames": [{"time_ms": t, "offsets_rad": off} for t, off in frames],
                     "init_pose": {"parameter": "/ainex_controller/init_pose", "value": init},
                     **rec,
@@ -1362,7 +1428,8 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                                  "floor_z": floor_z, "recorded_m": standing,
                                  "figure": t_stand["figure"], "tolerance": t_stand["tolerance"]},
                     "bound": {"figure": t_ag["figure"], "tolerance": t_ag["tolerance"],
-                              "rule": "every frame target the group holds away from the init pose (a joint's "
+                              "rule": "in the controller's angles (the URDF readings x model.joint_directions): "
+                                      "every frame target the group holds away from the init pose (a joint's "
                                       "target equal to the previous frame's, so held for a whole frame) is "
                                       "reached within the absolute tolerance; then every joint of the recorded "
                                       "init pose (/ainex_controller/init_pose) ends within the absolute tolerance "
@@ -1569,8 +1636,11 @@ def run_case(engine: str, robot: dict, out_root: Path, args, say) -> dict:
                                                    "staged", "cleared")}
         staged = {n: o["body"] for n, o in (row.get("staged") or {}).items()}
         if staged:
-            say(f"    worktop objects: {', '.join(staged)}; cleared: "
-                f"{', '.join(row.get('cleared') or []) or 'none'}")
+            case["spawned"].update(cleared_lists(sp, row))
+            sw = case["spawned"]
+            say(f"    worktop objects: {', '.join(staged)}; cleared at start for them: "
+                f"{', '.join(sw['cleared_at_start']) or 'none'}; cleared for this arm: "
+                f"{', '.join(sw['cleared_for_arm']) or 'none'}")
 
         # scene picture (an arm's: with the objects staged around it in view)
         view = choose_view(sp, rid, mobile, staged)
@@ -1664,9 +1734,15 @@ def run_case(engine: str, robot: dict, out_root: Path, args, say) -> dict:
     }
     if not mobile:
         # an arm on the worktop stands among the six worktop objects (simulator spec §2.3),
-        # which the scene picture shows (workspace spec §3)
+        # which the scene picture shows (workspace spec §3); the case records the scene
+        # objects cleared for them -- at start and for this arm -- which the `robots` answer
+        # names and which are held under the scene
         checks["worktop_objects"] = sorted(spawned.get("staged") or {}) == sorted(WORKTOP_OBJECTS) \
-            and isinstance(spawned.get("cleared"), list)
+            and isinstance(spawned.get("cleared"), list) \
+            and isinstance(spawned.get("cleared_at_start"), list) \
+            and isinstance(spawned.get("cleared_for_arm"), list) \
+            and spawned.get("cleared_named_by_robots") is True \
+            and spawned.get("cleared_held_under_scene") is True
         shown_ = it.get("scene", {}).get("worktop_objects_shown") or {}
         checks["worktop_objects_in_picture"] = sorted(shown_) == sorted(WORKTOP_OBJECTS) \
             and all(shown_.values())
@@ -1724,6 +1800,8 @@ def write_index(out_root: Path) -> dict:
                 "readiness_line": c.get("readiness_line"), "ports": c.get("ports"),
                 "staged": sorted(((c.get("spawned") or {}).get("staged") or {})),
                 "cleared": (c.get("spawned") or {}).get("cleared") or [],
+                "cleared_at_start": (c.get("spawned") or {}).get("cleared_at_start") or [],
+                "cleared_for_arm": (c.get("spawned") or {}).get("cleared_for_arm") or [],
                 "started": c.get("started"), "finished": c.get("finished"),
                 "host_load_before": c.get("host_load_before"),
                 "rtf_warnings": len(c.get("rtf_warnings") or []),
@@ -1786,7 +1864,10 @@ def write_index(out_root: Path) -> dict:
           "the placement's guaranteed travel. The AiNex action group is its record's `smoke_example`, "
           "an estimated group (`smoke_example_basis: estimate`, robots_specs/ainex/action_groups.yml): "
           "no vendor group is in a pinned source. The interface records no feedback for it, so the "
-          "control port's joint readings judge it against the record: every frame target the group "
+          "control port's joint readings judge it against the record. The frames and the init pose are "
+          "the controller's angles and the readings URDF joint angles, so each reading is judged as "
+          "direction x reading, with the record's `model.joint_directions` (URDF angle = direction x "
+          "controller angle): every frame target the group "
           "holds away from the init pose (a joint's target equal to the previous frame's) is reached, "
           "then every joint ends at the recorded init pose (`/ainex_controller/init_pose`), both "
           "within the recorded action-group tolerance, and the body stands at the recorded standing "
@@ -1803,9 +1884,11 @@ def write_index(out_root: Path) -> dict:
           + "; ".join(HEURISTICS) + ".",
           "* A case also requires `spawn.sh` to exit 0 on SIGINT with no container left.",
           "* **Worktop objects** (an arm on the worktop): the arm stands among the six worktop "
-          "objects (apple, plate, bowl, mug, banana, lemon; simulator spec §2.3); the scene "
+          f"objects ({', '.join(WORKTOP_OBJECTS)}; simulator spec §2.3); the scene "
           "picture shows each of them (projected into the view and reached by a depth render), and "
-          "the case records them and any scene objects cleared for them.",
+          "the case records them and the scene objects cleared for them: those the scene cleared "
+          "for them at start (the control port's `scene` answer) and those cleared for the arm, "
+          "every one named by the `robots` answer and held under the scene.",
           "", "## Cases", ""]
     for c in cases:
         if c.get("missing"):
@@ -1814,8 +1897,11 @@ def write_index(out_root: Path) -> dict:
         L.append("")
         L.append(f"* Readiness: `{c['readiness_line']}`")
         if c.get("staged"):
-            L.append(f"* Worktop objects staged: {', '.join(c['staged'])}; scene objects cleared: "
-                     + (", ".join(f"`{n}`" for n in c["cleared"]) or "none"))
+            L.append(f"* Worktop objects staged: {', '.join(c['staged'])}; scene objects cleared "
+                     "at start for the six objects: "
+                     + (", ".join(f"`{n}`" for n in c["cleared_at_start"]) or "none")
+                     + "; cleared for this arm: "
+                     + (", ".join(f"`{n}`" for n in c["cleared_for_arm"]) or "none"))
         low = c.get("rtf_low_windows") or []
         L.append(f"* Started {c['started']}, finished {c['finished']}; host load (1 min) before "
                  f"{(c.get('host_load_before') or {}).get('load1')}; real-time factor during the "

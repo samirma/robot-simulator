@@ -17,41 +17,25 @@ the simulation has no CAN interface, so they are not run.
 The wrist camera is the approved community camera boot of Seeed's grasping guide
 (`ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true
 depth_module.depth_profile:=640x360x30 depth_module.color_profile:=640x360x30`): the Intel
-RealSense D405 as `/camera/camera` (`ros2_realsense.py`: the node's recorded streams, parameters
-and static transforms, from the rendered model camera on the gripper), and the camera's mount
-on `gripper_end` as the stock `tf2_ros` static_transform_publisher, `/camera_mount_tf`.
+RealSense D405 as `/camera/camera` (`ros2_realsense.py`: the node's recorded streams,
+parameters, services, action and static transforms, from the rendered model cameras on the
+gripper), with the messages of realsense-ros at its recorded revision built into the
+workspace as the guide builds the wrapper. No transform joins camera_link to the arm: the
+camera boot publishes none (the record).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import common
 from robots import _plan
 
 LIBS = Path(__file__).resolve().parent / "sim_libs"
 BOOT = "ros2 launch rebotarm_bringup bringup.launch.py model:=rs channel:=can0"
 
 
-MOUNT_NODE = "/camera_mount_tf"
-
-
-def mount_command(iface: dict) -> list:
-    """`ros2 run tf2_ros static_transform_publisher` for the recorded mount transform (the tf
-    row published by `/camera_mount_tf`), named as recorded."""
-    row = next(r for r in common.served(iface.get("tf")) if r.get("publisher") == MOUNT_NODE)
-    cmd = ["ros2", "run", "tf2_ros", "static_transform_publisher"]
-    for flag, value in zip(("x", "y", "z"), row["xyz"]):
-        cmd += [f"--{flag}", repr(float(value))]
-    for flag, value in zip(("roll", "pitch", "yaw"), row["rpy"]):
-        cmd += [f"--{flag}", repr(float(value))]
-    return cmd + ["--frame-id", row["parent"], "--child-frame-id", row["child"],
-                  "--ros-args", "-r", f"__node:={MOUNT_NODE.lstrip('/')}"]
-
-
 def plan(robot, iface, describe):
     p = _plan.Plan()
     p.add("bringup", ["bash", "-c", f"PYTHONPATH={LIBS}:$PYTHONPATH exec {BOOT}"])
-    p.add(MOUNT_NODE, mount_command(iface))
     p.add("/camera/camera", ["python3", "-u", str(_plan.WIRE / "ros2_realsense.py")])
     return p

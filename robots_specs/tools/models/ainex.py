@@ -1,9 +1,9 @@
 """Generate robots_specs/ainex/model.xml from robots_specs/ainex/ainex.urdf (derived model).
 
-    python gen_ainex_model.py            # writes model.xml
+    python3 robots_specs/tools/models/ainex.py      # writes robots_specs/ainex/model.xml
 
 Rules (import.md, "Conversion steps"): every URDF link a body at its joint origin, every
-revolute joint a hinge with the URDF axis and limits, every visual mesh a visual geom and
+revolute joint a hinge with the URDF axis, limits and dynamics, every visual mesh a visual geom and
 every collision mesh a collision geom at its URDF origin, every URDF inertial as
 `fullinertia`. Added (documented adaptations): freejoint on base_link, sole boxes under
 each foot, position actuators, the head camera, the IMU site and the `home` keyframe.
@@ -12,6 +12,8 @@ import math
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import yaml
 
 R = Path(__file__).resolve().parents[2] / "ainex"
 urdf = ET.parse(R / "ainex.urdf").getroot()
@@ -49,23 +51,34 @@ for j in joints:
 materials = {m.get("name"): m.find("color").get("rgba") for m in urdf.findall("material")
              if m.find("color") is not None}
 
-# --- servo classes (estimates; import.md "Actuators") --------------------------------
-# HX-35H 35 kg.cm (3.43 N.m) legs + shoulder pitch; HX-35HM shoulder roll; HX-12H
-# 12 kg.cm (1.18 N.m) elbows; grippers and head: servo model not documented -> HX-12H assumed.
+# --- servo classes (gains are estimates; import.md "Actuators") ----------------------
+# 35 kg.cm class (HX-35H / HX-35HM): docs 5.1.4.1 put 10 HX-35H in the lower limbs, 2 HX-35HM at
+# the torso-leg connection and 4 HX-35H in the torso and arms -> the 12 leg joints and the 4
+# shoulder joints (the shoulders: an estimate). 12 kg.cm class (HX-12H): no count in the docs;
+# the other 8 joints (elbows, grippers, head), derived from the 24 servos of docs 1.2.1.4 (docs
+# 5.1.4.1's "20" conflicts; import.md figures table). A class's force range is its servos'
+# documented stall torque, below the URDF effort limit that every hinge keeps (import.md,
+# adaptation 8): the model does not exceed the documented servos.
 LEG = {"hip_yaw", "hip_roll", "hip_pitch", "knee", "ank_pitch", "ank_roll"}
+KGF_CM = 0.0980665                                   # N m per kg.cm
+STALL = {"servo35": 35 * KGF_CM, "servo12": 12 * KGF_CM}
 def servo_class(jname):
     base = jname[2:] if jname[:2] in ("l_", "r_") else jname
     if base in LEG or base in ("sho_pitch", "sho_roll"):
         return "servo35"
     return "servo12"
 
-# --- boot init pose (ainex_kinematics/config/init_pose.yaml) -------------------------
+# --- boot init pose (ainex_kinematics/config/init_pose.yaml), the controller's angles --
 INIT = {"l_ank_pitch": 0.625, "l_ank_roll": 0.016, "l_hip_pitch": -0.828, "l_hip_roll": 0.016,
         "l_hip_yaw": 0.0, "l_knee": 1.192, "l_sho_pitch": 0.0, "l_sho_roll": 1.293,
         "l_el_pitch": -0.10, "l_el_yaw": -1.926, "l_gripper": 0.0,
         "r_ank_pitch": -0.625, "r_ank_roll": -0.016, "r_hip_pitch": 0.828, "r_hip_roll": -0.016,
         "r_hip_yaw": 0.0, "r_knee": -1.192, "r_sho_pitch": 0.0, "r_sho_roll": -1.293,
         "r_el_pitch": 0.10, "r_el_yaw": 1.926, "r_gripper": 0.0, "head_pan": 0.0, "head_tilt": 0.0}
+# URDF angle = direction x controller angle: the record's model.joint_directions (ros.yml)
+DIR = {j: int(r["direction"])
+       for r in yaml.safe_load((R / "ros.yml").read_text())["model"]["joint_directions"]
+       for j in r["joints"]}
 
 # Foot sole: ank_roll_link mesh AABB (meshes/?_ank_roll_link.STL, link frame):
 #   x [-0.0379, 0.0972], y r:[-0.052, 0.0241] l:[-0.024, 0.052], z min -0.0231
@@ -87,17 +100,24 @@ mj = ET.Element("mujoco", model="ainex")
 ET.SubElement(mj, "compiler", angle="radian", meshdir=".", autolimits="true")
 default = ET.SubElement(mj, "default")
 dcls = ET.SubElement(default, "default", {"class": "ainex"})
-ET.SubElement(dcls, "joint", damping="0.1", armature="0.005", frictionloss="0.02")
+# armature: an estimate (the URDF has none; import.md figures table); damping and frictionloss
+# are each hinge's URDF <dynamics>
+ET.SubElement(dcls, "joint", armature="0.005")
 vis = ET.SubElement(dcls, "default", {"class": "visual"})
 ET.SubElement(vis, "geom", type="mesh", contype="0", conaffinity="0", group="2")
 col = ET.SubElement(dcls, "default", {"class": "collision"})
+# contact figures are estimates (import.md, Estimates, "Contact figures of the model"): MuJoCo's
+# default friction here; the sole's sliding 1.5 is the vendor's Gazebo foot value
 ET.SubElement(col, "geom", group="3", condim="3", friction="1.0 0.005 0.0001")
 sole = ET.SubElement(dcls, "default", {"class": "sole"})
 ET.SubElement(sole, "geom", type="box", group="3", condim="4", friction="1.5 0.02 0.0001",
               priority="1", solref="0.004 1")
-for name, kp, frc in (("servo35", 30, 3.43), ("servo12", 10, 1.18)):
+EFFORTS = {float(j.find("limit").get("effort")) for j in joints if j.get("type") == "revolute"}
+assert len(EFFORTS) == 1, EFFORTS      # the URDF gives every joint the same effort (6 N m)
+assert max(STALL.values()) < min(EFFORTS), EFFORTS     # the servos stall below it
+for name, kp in (("servo35", 30), ("servo12", 10)):
     c = ET.SubElement(dcls, "default", {"class": name})
-    ET.SubElement(c, "position", kp=str(kp), dampratio="1", forcerange=f"-{frc} {frc}")
+    ET.SubElement(c, "position", kp=str(kp), dampratio="1", forcerange=fl((-STALL[name], STALL[name])))
 
 asset = ET.SubElement(mj, "asset")
 for lname, l in links.items():
@@ -169,6 +189,15 @@ def emit(lname, body):
             ja = {"name": j.get("name"), "axis": fl(float(v) for v in j.find("axis").get("xyz").split())}
             if j.get("type") == "revolute":
                 ja["range"] = fl((lim.get("lower"), lim.get("upper")))
+            if lim is not None and lim.get("effort"):
+                # the URDF effort limit (6 N m); the actuator's forcerange is its servo's lower
+                # stall torque (import.md, adaptation 8)
+                ja["actuatorfrcrange"] = fl((-float(lim.get("effort")), float(lim.get("effort"))))
+            dyn = j.find("dynamics")
+            if dyn is not None:
+                # the URDF's joint dynamics: viscous damping, and Coulomb friction as frictionloss
+                ja["damping"] = f(dyn.get("damping", 0))
+                ja["frictionloss"] = f(dyn.get("friction", 0))
             ET.SubElement(sub, "joint", ja)
             order.append((j.get("name"), ja.get("range")))
         emit(child, sub)
@@ -192,13 +221,10 @@ ET.SubElement(sensor, "accelerometer", name="imu_accel", site="imu_link")
 ET.SubElement(sensor, "gyro", name="imu_gyro", site="imu_link")
 ET.SubElement(sensor, "magnetometer", name="imu_mag", site="imu_link")
 
-# home keyframe: root height from the standing check (import.md), joints = init pose
+# home keyframe: root height from the standing check (import.md), joints = the boot's init pose
+# on the URDF axes
 kf = ET.SubElement(mj, "keyframe")
-# the spawn pose: the boot's init pose with the arms relaxed down at the sides (the boot's
-# own arm values, shoulder roll +-1.293 with the elbows yawed, hold them raised in the air)
-ARMS_DOWN = {"l_sho_pitch": 0.0, "l_sho_roll": -1.45, "l_el_pitch": 0.0, "l_el_yaw": 0.0,
-             "r_sho_pitch": 0.0, "r_sho_roll": 1.45, "r_el_pitch": 0.0, "r_el_yaw": 0.0}
-HOME = {**INIT, **ARMS_DOWN}
+HOME = {jn: DIR[jn] * INIT[jn] for jn in INIT}
 qpos = [0, 0, HOME_Z, math.cos(HOME_PITCH / 2), 0, math.sin(HOME_PITCH / 2), 0] + [HOME[jn] for jn, _ in order]
 ET.SubElement(kf, "key", name="home", qpos=fl(qpos), ctrl=fl(HOME[jn] for jn, _ in order))
 

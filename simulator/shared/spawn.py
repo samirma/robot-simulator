@@ -321,7 +321,7 @@ class Spawn:
         if res.get("staged"):
             cleared = res.get("cleared") or []
             log(f"worktop objects staged: {', '.join(res['staged'])}; scene objects cleared "
-                f"from the working area: {', '.join(cleared) if cleared else 'none'}")
+                f"for them: {', '.join(cleared) if cleared else 'none'}")
         self._run_container(w, res["token"])
         self._wait_ready(w, time.monotonic() + READY_TIMEOUT)
         self.client.call("commit")

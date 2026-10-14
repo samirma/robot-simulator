@@ -138,6 +138,7 @@
                     </body>
                     <site name="gripper_end" size="0.005" group="4" />
                     <camera name="camera_color_optical_frame" pos="-0.10873 0.00908 0.10761" quat="0.611836565455 0.348746335081 -0.349674536966 -0.617867080477" fovy="56.187297622" resolution="640 360" />
+                    <camera name="camera_depth_optical_frame" pos="-0.10873 0.00908 0.10761" quat="0.611836565455 0.348746335081 -0.349674536966 -0.617867080477" fovy="56.187297622" resolution="640 360" />
                   </body>
                 </body>
               </body>

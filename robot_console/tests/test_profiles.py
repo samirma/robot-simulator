@@ -16,14 +16,22 @@ EXPECTED = {  # console spec §1.1
     "myagv": ("ros1", "base"), "ainex": ("ros1", "walk"), "rosmaster_x3_plus": ("ros1", "base"),
     "rebot_b601_rs": ("ros2", "none"),
 }
-# Pinned revisions identified by the robot specification (robots_specs/<id>.md).
+# Pinned revisions (or, for a saved page, digests) identified by the robot specification (robots_specs/<id>.md).
 PINNED = {
-    "myagv": {"c71f3cc574e5ed1973a925238eabe88662cfa701", "addab4a65fdf65c460fec2cc3eee8fab94699370"},
-    "ainex": {"e8fe2a816797cf83054135160df5a82ec3596a69"},
-    "rosmaster_x3_plus": {"9732c62247dfb57a899aea01e4fe72ed434bac6d"},
-    "rebot_b601_rs": {"7506dc0fc5c2a7787dcb974d89d13f9f49d16d61", "6415d43130d1e143c70dc106096a857ac5556f81"},
+    "myagv": {"c71f3cc574e5ed1973a925238eabe88662cfa701", "addab4a65fdf65c460fec2cc3eee8fab94699370",
+              "2510f8a3bd399823dd82088a92b1b2ee62d6d130"},      # + myAGV-docs, the source of the vendor docs
+    "ainex": {"e8fe2a816797cf83054135160df5a82ec3596a69",
+              "20015f6f941816ef9d89add963ba9e764d4b9eef51590cb275bf8fa215b0b9ee",     # + the docs' chapter 1
+              "a874c9bb4a10f38339e506af9f5086d1490b85a3b30ad69b08dc4c21db86795c"},    # + and chapter 5, saved
+    "rosmaster_x3_plus": {"9732c62247dfb57a899aea01e4fe72ed434bac6d",
+                          "20250804133809"},         # + the Astra Pro Plus product page's Wayback snapshot
+    "rebot_b601_rs": {"7506dc0fc5c2a7787dcb974d89d13f9f49d16d61", "6415d43130d1e143c70dc106096a857ac5556f81",
+                      "9a11121700cb4780e273e34141f6402fe184321d"},     # + realsense-ros 4.58.4 (the D405's driver)
 }
 TRACE = re.compile(r"^(?P<key>[A-Za-z0-9_.-]+):(?P<path>[^#\s]+)#L\d+")
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+SNAPSHOT = re.compile(r"^https://web\.archive\.org/web/(?P<ts>\d{14})id_/")
 
 
 def test_supported_ids_and_dialects():
@@ -36,9 +44,28 @@ def test_supported_ids_and_dialects():
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
 def test_pinned_sources(pid):
     p = load(pid)
-    revs = {str(s.get("revision", "")) for s in p.sources.values()}
-    assert PINNED[pid] <= revs, f"{pid} must record its pinned revisions"
+    pins = {str(s.get(k, "")) for s in p.sources.values() for k in ("revision", "sha256")}
+    assert PINNED[pid] <= pins, f"{pid} must record its pinned revisions"
     assert p.boot, "authoritative boot recorded"
+
+
+@pytest.mark.parametrize("pid", SUPPORTED_IDS)
+def test_every_source_is_pinned(pid):
+    """Each source row pins what was read (console spec §1.1: the profile records its pinned authoritative sources): a
+    git commit, the sha256 of the file read, or the sha256 of each member read from an archive; an archived page names
+    its Wayback snapshot (the raw `id_` copy) and the sha256 of that copy. A url alone, a branch or a tag pins nothing."""
+    for key, s in load(pid).sources.items():
+        where = f"{pid}.sources.{key}"
+        rev, digest, members = str(s.get("revision") or ""), s.get("sha256"), s.get("members_sha256") or {}
+        assert COMMIT.match(rev) or digest or members, (
+            f"{where}: {s.get('url')!r} is not pinned (no git commit revision, sha256 or members_sha256)")
+        assert digest is None or DIGEST.match(str(digest)), f"{where}: sha256 {digest!r}"
+        assert all(DIGEST.match(str(v)) for v in members.values()), f"{where}: members_sha256"
+        snap = SNAPSHOT.match(str(s.get("url") or ""))
+        if snap or "web.archive.org" in str(s.get("url") or ""):
+            assert snap and rev == snap["ts"] and digest, (
+                f"{where}: an archived page is its raw Wayback copy (.../web/<timestamp>id_/<url>), with that timestamp "
+                "as its revision and the sha256 of the copy read")
 
 
 def _traced(row, where):
@@ -47,28 +74,72 @@ def _traced(row, where):
     return src
 
 
+def _pinned(src, where, keys):
+    """`src` traces to a pinned source's file and lines: <source>:<path>#L<n>, <source> a row of `sources`."""
+    m = TRACE.match(str(src or ""))
+    assert m, f"{where}: no pinned-source trace (<source>:<path>#L<n>), only {src or 'a policy'!r}"
+    assert m["key"] in keys, f"{where}: trace key {m['key']} is not a pinned source"
+
+
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
 def test_every_entry_is_traced(pid):
     raw = load(pid).raw
     keys = set(raw["sources"])
     for sec in ("topics", "services", "actions", "cameras", "sensors", "stop", "controls", "groups"):
         for row in raw.get(sec) or []:
-            src = _traced(row, f"{pid}.{sec}.{row.get('name', row.get('topic', row.get('id')))}")
-            m = TRACE.match(src)
-            if m:
-                assert m["key"] in keys, f"{pid}: trace key {m['key']} is not a pinned source"
+            where = f"{pid}.{sec}.{row.get('name', row.get('topic', row.get('id')))}"
+            src = _traced(row, where)
+            if sec in ("topics", "services", "actions", "cameras", "sensors", "controls"):
+                # every interface row, camera, sensor and control traces to a pinned source's file and lines (console
+                # spec §1.1): a console policy may add to it, never stand in for it
+                _pinned(src, where, keys)
+            elif TRACE.match(src):
+                _pinned(src, where, keys)
+            if sec == "cameras" and row.get("kind") == "depth":
+                # the range the depth stream's colours span (console spec §2.3) is a documented figure
+                _pinned(row.get("range_source"), f"{where}.range_source", keys)
     for c in raw.get("controls") or []:
         if c.get("busy"):                       # an action server's documented handling of a goal while one runs
-            m = TRACE.match(_traced(c["busy"], f"{pid}.controls.{c['id']}.busy"))
-            assert m and m["key"] in keys
+            _pinned(_traced(c["busy"], f"{pid}.controls.{c['id']}.busy"), f"{pid}.controls.{c['id']}.busy", keys)
         for f in c.get("fields") or []:
-            _traced(f, f"{pid}.controls.{c['id']}.{f['name']}")
+            where = f"{pid}.controls.{c['id']}.{f['name']}"
+            _traced(f, where)                   # a field without a source is a stated console policy (a duration)
+            for k in ("source", "limit_source", "default_source"):
+                if f.get(k):
+                    _pinned(f[k], f"{where}.{k}", keys)
+            if f.get("choices"):                # every choice the page offers is one a pinned source names
+                assert set(f.get("choice_sources") or {}) == set(f["choices"]), f"{where}: choice_sources"
+                for choice, src in f["choice_sources"].items():
+                    _pinned(src, f"{where}.choice_sources.{choice}", keys)
             if f.get("to_wire"):
-                m = TRACE.match(_traced(f["to_wire"], f"{pid}.controls.{c['id']}.{f['name']}.to_wire"))
-                assert m and m["key"] in keys
+                _pinned(_traced(f["to_wire"], f"{where}.to_wire"), f"{where}.to_wire", keys)
     for sec in ("teleop_base", "teleop_walk"):
         for axis, a in ((raw.get(sec) or {}).get("axes") or {}).items():
-            _traced(a, f"{pid}.{sec}.{axis}")
+            # the speed a held key commands and the documented limit it never exceeds (console spec §2.1)
+            _pinned(a.get("source"), f"{pid}.{sec}.{axis}.source", keys)
+            _pinned(a.get("limit_source"), f"{pid}.{sec}.{axis}.limit_source", keys)
+
+
+#: How a profile's text would name other profiles (None: a group of them).
+PROFILE_NAMES = {"myagv": ("myagv",), "ainex": ("ainex",), "rosmaster_x3_plus": ("rosmaster", "x3 plus", "x3plus"),
+                 "rebot_b601_rs": ("rebot", "b601"), None: ("wheeled bases",)}
+
+
+@pytest.mark.parametrize("pid", SUPPORTED_IDS)
+def test_link_budget_is_the_profiles_own_policy(pid):
+    """A link budget is a console policy of the profile that sets it, for its cameras together, and a profile without
+    one says why (console spec §2.3). Either text is the profile's own: it names no other profile (the ROSMASTER X3
+    PLUS, which a budget could seem to be borrowed from, sets none)."""
+    p = load(pid)
+    if p.link_budget_mbps is not None:
+        text = p.raw.get("link_budget_policy") or ""
+        assert "console policy" in text.lower(), f"{pid}: link_budget_policy states the budget as console policy"
+        assert "cameras" in text and "together" in text, f"{pid}: the budget is for the cameras together"
+    else:
+        text = p.raw.get("link_policy") or ""
+        assert re.search(r"\bno link[ _]budget", text, re.IGNORECASE), f"{pid}: link_policy says why there is no budget"
+    others = [w for k, words in PROFILE_NAMES.items() if k != pid for w in words if w in text.lower()]
+    assert not others, f"{pid}: its link policy names another profile: {others}"
 
 
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
@@ -106,30 +177,32 @@ def test_mobile_speeds_within_documented_limits_and_stop(pid):
 
 
 def test_camera_sets():
-    """Every mobile profile has a required raw camera stream; the arm's boot starts no camera, so
-    its D405 wrist camera's colour and aligned depth streams are required: the record serves them, so an arm whose
-    D405 is not on the wire fails validation.
-    The ROSMASTER's Astra Pro Plus adds its depth and infrared streams, optional (their driver is not pinned), and its
-    arm's USB camera is optional (the authoritative boot does not start it)."""
+    """A camera that the authoritative boot does not start, or of an optional add-on such as a wrist camera, is
+    optional (console spec §1.1): the myAGV's usb_cam camera boot runs beside its boot, and the arm's boot starts no
+    camera, so its D405 wrist camera's colour and aligned depth streams are optional. The AiNex's head camera and the
+    ROSMASTER's Astra colour and depth streams come with their authoritative boots (the Astra's infrared frames are
+    optional: its driver may run without them), and the ROSMASTER arm's USB camera is optional (the authoritative
+    boot does not start it)."""
     cams = {p.id: [(c.topic, c.optional) for c in p.cameras] for p in load_all()}
     assert cams == {
-        "myagv": [("/usb_cam/image_raw", False), ("/usb_cam/image_raw/compressed", True)],
+        "myagv": [("/usb_cam/image_raw", True), ("/usb_cam/image_raw/compressed", True)],
         "ainex": [("/camera/image_raw", False), ("/camera/image_rect_color", False)],
         "rosmaster_x3_plus": [("/camera/rgb/image_raw", False), ("/camera/depth/image_raw", False),
                               ("/camera/ir/image_raw", True), ("/usb_cam/image_raw", True),
                               ("/usb_cam/image_raw/compressed", True)],
-        "rebot_b601_rs": [("/camera/camera/color/image_raw", False),
-                          ("/camera/camera/aligned_depth_to_color/image_raw", False)],
+        "rebot_b601_rs": [("/camera/camera/color/image_raw", True),
+                          ("/camera/camera/aligned_depth_to_color/image_raw", True)],
     }
     assert {c.topic: c.kind for p in load_all() for c in p.cameras if c.kind != "color"} == {
         "/camera/camera/aligned_depth_to_color/image_raw": "depth",
         "/camera/depth/image_raw": "depth", "/camera/ir/image_raw": "ir"}
 
 
-def test_recorded_streams_of_the_ainex_myagv_and_rebot_are_declared():
-    """The recorded interfaces' sensor and camera streams that the page shows, each with its CameraInfo topic: the
-    AiNex head camera and its rectified copy, its board and filtered IMUs and magnetometer; the myagv's CSI camera
-    (raw and JPEG), its IMU, lidar scan and point cloud; the reBot's D405 aligned depth stream."""
+def test_documented_streams_of_the_ainex_myagv_and_rebot_are_declared():
+    """The sensor and camera streams of the pinned sources that the page shows, each with its CameraInfo topic: the
+    AiNex head camera and its rectified copy, its board and filtered IMUs and magnetometer; the myagv's camera boot
+    (raw and JPEG, optional), its IMU, lidar scan, point cloud and joint states; the reBot's D405 aligned depth stream
+    (optional)."""
     ain = load("ainex")
     assert [(c.topic, c.camera_info) for c in ain.cameras] == [
         ("/camera/image_raw", "/camera/camera_info"), ("/camera/image_rect_color", "/camera/camera_info")]
@@ -143,19 +216,35 @@ def test_recorded_streams_of_the_ainex_myagv_and_rebot_are_declared():
     assert by["imu"].fields[0].kind == "rpy" and by["mag"].fields[0].kind == "vector3"
     my = load("myagv")
     assert [(c.topic, c.encodings, c.optional, c.camera_info) for c in my.cameras] == [
-        ("/usb_cam/image_raw", ("rgb8",), False, "/usb_cam/camera_info"),
+        ("/usb_cam/image_raw", ("rgb8",), True, "/usb_cam/camera_info"),
         ("/usb_cam/image_raw/compressed", ("jpeg",), True, "/usb_cam/camera_info")]
     assert {s.id: (s.topic, s.type, s.stale_after_s) for s in my.sensors} == {
         "imu": ("/imu", "sensor_msgs/Imu", 2.0), "scan": ("/scan", "sensor_msgs/LaserScan", 2.0),
-        "lidar_points": ("/point_cloud", "sensor_msgs/PointCloud", 3.0)}
+        "lidar_points": ("/point_cloud", "sensor_msgs/PointCloud", 3.0),
+        "joint_states": ("/joint_states", "sensor_msgs/JointState", 2.0)}
     assert [s.id for s in my.sensors if s.plot] == ["scan"]
     assert {s.id: s.throttle_s for s in my.sensors if s.throttle_s is not None} == {"lidar_points": 1.0}
     rb = load("rebot_b601_rs")
     d405 = rb.cameras[1]
     assert (d405.topic, d405.kind, d405.encodings, d405.unit_m, d405.range_m, d405.camera_info, d405.optional) == (
         "/camera/camera/aligned_depth_to_color/image_raw", "depth", ("16UC1",), 0.001, (0.07, 0.5),
-        "/camera/camera/aligned_depth_to_color/camera_info", False)
-    assert not rb.endpoint("/camera/camera/aligned_depth_to_color/camera_info").optional
+        "/camera/camera/aligned_depth_to_color/camera_info", True)
+    assert rb.endpoint("/camera/camera/aligned_depth_to_color/camera_info").optional
+
+
+def test_myagv_camera_boot_is_optional():
+    """The myAGV's authoritative boot (myagv_active.launch) starts no camera driver; the approved usb_cam camera boot
+    runs beside it, so its image, CameraInfo and services are optional rows (console spec §1.1): a myAGV without it is
+    still the myAGV, and both cameras name the launch that starts them when they are missing."""
+    p = load("myagv")
+    usb = ("/usb_cam/image_raw", "/usb_cam/camera_info", "/usb_cam/start_capture", "/usb_cam/stop_capture",
+           "/usb_cam/set_camera_info")
+    for n in usb:
+        assert p.endpoint(n) is not None and p.endpoint(n).optional, n
+    assert not [e.name for e in p.required() if e.name.startswith("/usb_cam/")]
+    for c in p.cameras:
+        assert c.optional and "rosrun usb_cam usb_cam_node _camera_frame_id:=camera_link" in c.missing_note, c.topic
+    assert p.raw["model"]["feedback"]["topic"] in {s.topic for s in p.sensors}     # the model reads a sensor
 
 
 # The ROSMASTER's driver topics of its authoritative boot: required, because the boot's lidar and Astra drivers
@@ -217,11 +306,14 @@ def test_x3_camera_streams():
     declared = {r["name"] for r in p.raw["topics"]}
     assert not {"/usb_cam/image_raw", "/usb_cam/camera_info"} & declared            # declared by the camera row
     assert (p.endpoint("/usb_cam/camera_info").type, p.endpoint("/usb_cam/camera_info").optional) == ("sensor_msgs/CameraInfo", True)
-    assert "NOT a Yahboom source" in p.sources["orbbec_astra_series"]["note"]
-    assert "orbbec_astra_series" in next(c for c in p.raw["cameras"] if c.get("kind") == "depth")["policy"]
+    # the depth range is the camera maker's figure for the Astra Pro Plus, read from an archived copy of its page
+    assert "NOT a Yahboom source" in p.sources["orbbec_astra_pro_plus"]["note"]
+    depth_row = next(c for c in p.raw["cameras"] if c.get("kind") == "depth")
+    assert "orbbec_astra_pro_plus" in depth_row["policy"]
+    assert TRACE.match(depth_row["range_source"])["key"] == "orbbec_astra_pro_plus"
 
 
-D405_TOPICS = {  # the realsense2_camera topics of the D405 wrist camera, all served (required) rows
+D405_TOPICS = {  # the realsense2_camera topics of the D405 wrist camera at the grasping guide's camera-boot arguments
     "/camera/camera/color/image_raw": "sensor_msgs/msg/Image",
     "/camera/camera/color/camera_info": "sensor_msgs/msg/CameraInfo",
     "/camera/camera/aligned_depth_to_color/image_raw": "sensor_msgs/msg/Image",
@@ -229,25 +321,35 @@ D405_TOPICS = {  # the realsense2_camera topics of the D405 wrist camera, all se
 }
 
 
-def test_rebot_d405_is_required_and_global():
-    """The D405's four served topics are required rows (the record serves them, not optional), outside the arm namespace (realsense2_camera is not the
-    controller), and the page's colour camera is rgb8 at the documented 30 Hz. The rectified depth stream
-    (/camera/camera/depth/image_rect_raw) is not declared: the recorded interface marks it optional and not
-    served, because the guide uses the aligned depth."""
+def test_rebot_d405_is_optional_global_and_traced():
+    """The D405 is an add-on wrist camera that the arm's authoritative boot does not start, so its four topics are
+    optional rows (console spec §1.1), outside the arm namespace (realsense2_camera is not the controller), each traced to
+    the pinned realsense-ros driver; the page's colour camera is rgb8 at the guide's 30 Hz, its depth camera 16UC1
+    millimetres over the D405's documented 7-50 cm, and both name the camera boot that starts them when they are
+    missing. The rectified depth stream (/camera/camera/depth/image_rect_raw) is not declared: the page shows the
+    aligned depth the guide's grasping uses."""
     p = load("rebot_b601_rs")
+    assert p.sources["realsense_ros"]["revision"] == "9a11121700cb4780e273e34141f6402fe184321d"
+    rows = {r["name"]: r for r in p.raw["topics"]}
     for name, typ in D405_TOPICS.items():
         e = p.endpoint(name)
-        assert e is not None and (e.kind, e.type, e.direction, e.optional) == ("topic", typ, "out", False), name
+        assert e is not None and (e.kind, e.type, e.direction, e.optional) == ("topic", typ, "out", True), name
         assert p.resolve(name, "right_arm") == name == p.resolve(name, "rebotarm")
+        assert TRACE.match(rows[name]["source"])["key"] == "realsense_ros", name
     assert p.endpoint("/camera/camera/depth/image_rect_raw") is None
     assert p.endpoint("/camera/camera/depth/camera_info") is None
-    assert set(D405_TOPICS) <= {e.name for e in p.required()}
+    assert not set(D405_TOPICS) & {e.name for e in p.required()}
     color, depth = p.cameras
-    assert (color.kind, color.encodings, color.rate_hz, color.optional) == ("color", ("rgb8",), 30, False)
+    assert (color.kind, color.encodings, color.rate_hz, color.optional) == ("color", ("rgb8",), 30, True)
     assert color.range_m is None and color.unit_m is None
     assert (depth.topic, depth.kind, depth.encodings, depth.rate_hz, depth.optional) == (
-        "/camera/camera/aligned_depth_to_color/image_raw", "depth", ("16UC1",), 30, False)
-    assert (depth.unit_m, depth.range_m) == (0.001, (0.07, 0.5))     # millimetres; the D405's recorded range
+        "/camera/camera/aligned_depth_to_color/image_raw", "depth", ("16UC1",), 30, True)
+    assert (depth.unit_m, depth.range_m) == (0.001, (0.07, 0.5))     # millimetres; the D405's documented range
+    for c in (color, depth):
+        assert "rs_launch.py" in c.missing_note and "align_depth.enable:=true" in c.missing_note
+    cams = {c["topic"]: c for c in p.raw["cameras"]}
+    assert "Lerobot.md#L428" in cams[depth.topic]["policy"]                    # Seeed's 7 to 50 cm
+    assert "constants.h#L92" in cams[depth.topic]["policy"]                    # the driver's ROS_DEPTH_SCALE
     assert p.resolve("/joint_states", "right_arm") == "/right_arm/joint_states"
 
 
@@ -274,7 +376,7 @@ X3_SENSORS = {   # the ROSMASTER's vendor state topics, written out from the pin
 
 def test_sensor_sets_are_the_manufacturer_topics():
     assert {p.id: [s.topic for s in p.sensors] for p in load_all()} == {
-        "myagv": ["/imu", "/scan", "/point_cloud"],
+        "myagv": ["/imu", "/scan", "/point_cloud", "/joint_states"],
         "ainex": ["/ros_robot_controller/imu_raw", "/imu_corrected", "/imu", "/ros_robot_controller/mag"],
         "rosmaster_x3_plus": [t for t, _, _ in X3_SENSORS.values()],
         "rebot_b601_rs": ["/joint_states"] + MOTOR_TOPICS + ["/arm_status"]}
@@ -353,10 +455,11 @@ def test_sensors_reach_the_page_and_are_read_only():
     j = profile_json(p)
     assert [s["topic"] for s in j["sensors"]] == [s.topic for s in p.sensors]
     assert j["sensors"][1]["fields"][4]["bits"][0] == {"bit": 0, "label": "undervoltage"}
-    assert j["cameras"][0]["optional"] is False
+    assert j["cameras"][0]["optional"] is True                                  # the D405 is an optional add-on
     assert [(c["kind"], c["range_m"], c["unit_m"]) for c in j["cameras"]] == [("color", None, None),
                                                                               ("depth", [0.07, 0.5], 0.001)]
-    assert [s["topic"] for s in profile_json(load("myagv"))["sensors"]] == ["/imu", "/scan", "/point_cloud"]
+    assert [s["topic"] for s in profile_json(load("myagv"))["sensors"]] == [
+        "/imu", "/scan", "/point_cloud", "/joint_states"]
     assert [s["topic"] for s in profile_json(load("ainex"))["sensors"]][-1] == "/ros_robot_controller/mag"
     x3 = profile_json(load("rosmaster_x3_plus"))
     assert x3["sensors"][0]["fields"][0]["headline"] is True and x3["sensors"][0]["fields"][0]["warn_below"] == 9.6

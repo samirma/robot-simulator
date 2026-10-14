@@ -25,6 +25,7 @@ ROS 2 interface. No figure here was measured on a real robot.
 | The wrist camera: the D405 launch and topics of the B601-RS grasping guide | <https://wiki.seeedstudio.com/rebot_arm_b601_rs_grasping_demo/>, source `Seeed-Studio/wiki-documents`, `sites/en/docs/Robotics/Robot_Kits/reBot_Arm/B601_RS/reBot_Arm_B601_RS_Grasping_Demo.md` | `2d9c3d1225f1ab98b79e1382b72ca9e2148bb23a` (retrieved 2026-10-09) |
 | The wrist camera's mount on `gripper_end` | <https://github.com/xiehuangbao888/rebot_visual_grasp>, `config/wrist_extrinsics_d405.yaml`, `description/urdf/rebotarm_rs_with_d405.urdf.xacro` (the community package the guide clones) | `dd28d65598deec767cf95fa45521d69b38155833` |
 | The D405 driver: node, topics, frames, transforms, parameters | <https://github.com/IntelRealSense/realsense-ros>, `realsense2_camera/` (4.58.4) and `realsense2_description/urdf/_d405.urdf.xacro`; the guide's fork `xiehuangbao888/realsense-ros` is the same commit | `9a11121700cb4780e273e34141f6402fe184321d` |
+| The D405's field of view (87° × 58°) and ideal range (7 to 50 cm) | Intel's product page `https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html`, as the Wayback Machine's raw copy <https://web.archive.org/web/20250612115714id_/https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html> (`ros2.yml` source `intel_d405_store`, sha256 `082f0ab3…191dd6`) | snapshot `20250612115714` (retrieved 2026-10-14) |
 | RobStride RS-06 / RS-00 position, velocity and torque ranges; RobStride parameter table with its stated defaults | <https://github.com/motorbridge/motorbridge> (v0.5.6), `motor_vendors/robstride/src/motor.rs`, `motor_vendors/robstride/src/registers.rs` | `c652ce420e7da1008fa1864cc7f47d7d7c57fdb6` |
 
 reBot-DevArm's `Rebot_Arm_description/RS/urdf/ReBot_Arm_RS.urdf` equals the boot's copy apart from
@@ -237,20 +238,26 @@ arm boot (`ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true
 depth_module.depth_profile:=640x360x30 depth_module.color_profile:=640x360x30`,
 [guide L886-L898](https://github.com/Seeed-Studio/wiki-documents/blob/2d9c3d1225f1ab98b79e1382b72ca9e2148bb23a/sites/en/docs/Robotics/Robot_Kits/reBot_Arm/B601_RS/reBot_Arm_B601_RS_Grasping_Demo.md#L886-L898)),
 so the camera is served by an approved community camera boot (`camera_boot` in `ros2.yml`).
-The model gets one `<camera>` on `gripper_end`, named after the colour optical frame, see "Wrist
-camera" below. It adds no body, no geom and no mass; the camera is a sensor only.
+The model gets two `<camera>`s on `gripper_end`, `camera_color_optical_frame` (the colour and aligned
+depth streams) and `camera_depth_optical_frame` (the depth stream), see "Wrist camera" below. They add
+no body, no geom and no mass; the cameras are sensors only.
 
 ## Wrist camera
 
 The streams, names and frames are realsense-ros 4.58.4's for a D405 with those arguments: node
 `/camera/camera` (camera_name and camera_namespace `camera`), `color/image_raw` (rgb8) and
 `color/camera_info`, `aligned_depth_to_color/image_raw` (16UC1, millimetres) and
-`aligned_depth_to_color/camera_info`, 640x360 at 30 Hz, all in `camera_color_optical_frame`, under
-`/camera/camera/` and so not under `/rebotarm`. The driver's static transforms are
+`aligned_depth_to_color/camera_info`, 640x360 at 30 Hz, all in `camera_color_optical_frame`, and the
+depth stream itself, `depth/image_rect_raw` and `depth/camera_info` in `camera_depth_optical_frame`,
+under `/camera/camera/` and so not under `/rebotarm`. The driver's static transforms are
 `camera_link` → `camera_depth_frame` → `camera_depth_optical_frame` and `camera_link` →
 `camera_color_frame` → `camera_color_optical_frame` (`tfs.cpp`), the frame to optical frame step
-being rpy −π/2, 0, −π/2; the D405's colour and depth are one sensor, so the colour frame is taken at
-`camera_link` (the RealSense xacro's nominal colour offset is 0).
+being rpy −π/2, 0, −π/2. `camera_link` → `camera_color_frame` is the depth-to-colour extrinsic,
+the unit's factory calibration (below); the record takes it as identity, the colour frame at
+`camera_link`. The streams that exist only with an `rs_launch.py` option the guide leaves off (the
+infrared streams `infra`, `infra1` and `infra2`, the point cloud, RGBD) are optional rows of
+`ros2.yml`, not served, so the model has no camera for them; their `sensors.cameras` rows estimate
+intrinsics and mounts the same way as below.
 
 **Mount.** The community package the guide clones places the camera by three fixed joints
 (`config/wrist_extrinsics_d405.yaml`, equal to the `mount_*` and `camera_*` properties of
@@ -263,19 +270,63 @@ composition (`gripper_end` → `camera_link`) is xyz −0.10873 0.00908 0.10761 
 camera sits 0.109 m behind and 0.108 m above `gripper_end` looking along its x axis, 31° down toward
 the fingertips, which are in view. The colour optical frame is `camera_link` turned by the optical
 rotation, rpy −2.108552138 0.0030704291 −1.5788604741 relative to `gripper_end` (the `mount` of
-`sensors.cameras`). The wire serves the composition as one static transform, `/camera_mount_tf`
-(the stock `tf2_ros` static transform publisher), where the community package publishes the three
-joints through its own `robot_state_publisher` and xacro; the arm boot's `robot_description` stays the
-boot's.
+`sensors.cameras`). No transform on the wire joins `gripper_end` and `camera_link`: the arm boot's
+`robot_description` has no camera link and `rs_launch.py` publishes only `camera_link`'s own frames
+(the community package publishes the three joints through its own `robot_state_publisher` and
+xacro, which the arm boot replaces). The composition is the cameras' recorded `mount` only, and it
+places the model cameras.
 
 **Model camera.** A MuJoCo camera looks along its −z with y up, which is the optical frame (z forward,
 x right, y down) turned 180° about x: `<camera name="camera_color_optical_frame" pos quat fovy
-resolution="640 360">` on body `gripper_end`. `fovy` 56.19° is the vertical field of view of the
+resolution="640 360">` on body `gripper_end`, and `camera_depth_optical_frame` at the same pose for the
+depth stream (`depth/image_rect_raw`; `camera_link` → `camera_depth_frame` is identity, the depth stream
+being the driver's base stream). `fovy` 56.19° is the vertical field of view of the
 estimated intrinsics below.
 
 **Depth.** The rendered depth is reported in millimetres as 16UC1, 0 outside Intel's ideal range of
 0.07–0.5 m (`sensors.cameras[d405_depth].range_m`, `range_basis` manufacturer): where the stereo pair
 cannot match the sensor reads no depth, and the simulator reports no depth beyond those limits.
+
+**What the record does not settle, and what the simulated camera answers.** The driver's
+answers below depend on the unit, its firmware or the host, which no pinned source records:
+
+* **Metadata** (`color/metadata`, `depth/metadata`): `publishMetadata` writes, for each frame while
+  the topic has a subscriber, the frame number, the clock domain and the frame timestamp, then every
+  librealsense metadata field the frame supports, in librealsense's enum order, the frame timestamp
+  field named `hw_timestamp`
+  ([`base_realsense_node.cpp` L1401-L1439](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/base_realsense_node.cpp#L1401-L1439)). Which fields a
+  D405's frames support depends on its firmware and on the host kernel's UVC metadata. **Estimate:**
+  the simulated camera writes the fields librealsense v2.58.1 gives a D400 frame without that
+  metadata: `hw_timestamp` from the UVC payload header
+  ([`d400-device.cpp` L1064](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/src/ds/d400/d400-device.cpp#L1064); µs of the device clock, counted
+  from the node's start, wrapping at 2³²), `time_of_arrival`
+  ([`sensor.cpp` L79-L80](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/src/sensor.cpp#L79-L80)), `backend_timestamp` and `raw_frame_size`
+  ([`uvc-sensor.cpp` L39-L42](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/src/uvc-sensor.cpp#L39-L42); ms of the host clock at arrival, and
+  the frame's bytes at two per pixel), the clock domain `global_time` (`global_time_enabled` true).
+* **`device_info`** answers the device's name, serial number, firmware version, USB type, firmware
+  update id, sensors and physical port, each as the device reports it and empty where it reports
+  none ([`rs_node_setup.cpp` L637-L655](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/rs_node_setup.cpp#L637-L655)). No unit's values are
+  recorded, so the simulated camera answers the name (`intel_realsense_d405`) and the sensor
+  (`depth_module`), the names the driver derives from librealsense's "Intel RealSense D405" and
+  "Stereo Module", and leaves serial number, firmware, USB type, update id and port empty.
+* **`triggered_calibration`** accepts every goal and every cancel and runs the device firmware's
+  on-chip calibration ([`actions.cpp` L42-L146](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/actions.cpp#L42-L146)). **Adaptation:** the
+  firmware's calibration is not simulated, so every goal is accepted and then aborted through the
+  driver's abort path (L138-L146: success false, calibration `{}`, `error_msg`
+  "TriggeredCalibrationExecute: Aborted. Error: on-chip calibration is not simulated").
+* **`hw_reset`** stops the sensors and resets the device
+  ([`rs_node_setup.cpp` L611-L635](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/rs_node_setup.cpp#L611-L635)); the device disconnects, the
+  factory's devices-changed callback destroys the node's device part and, once the device has
+  re-enumerated, starts it again, its streams counting frames from 1
+  ([`realsense_node_factory.cpp` L264-L285](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/realsense_node_factory.cpp#L264-L285),
+  [L446-L462](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/realsense_node_factory.cpp#L446-L462)); `reconnect_timeout` paces only the search
+  for a device not yet found (L388-L431). **Estimate:** the D405 re-enumerates 6 s after the reset (no
+  source gives the time; librealsense's own reset test allows up to 20 s,
+  [`unit-tests/py/rspy/devices.py` L38](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/unit-tests/py/rspy/devices.py#L38)): the simulated
+  camera stops its streams and starts them again, frames counted from 1, 6 s later. **Adaptation:**
+  meanwhile it keeps its topics, services, action and parameters, which on the robot vanish with the
+  node's device part ([`base_realsense_node.cpp` L143-L170](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_camera/src/base_realsense_node.cpp#L143-L170))
+  until the device is back.
 
 ## Boot `robot_description` vs model
 
@@ -378,19 +429,50 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
 * **Armature and friction loss: none.** The pinned sources give no rotor inertia and no gear or
   bearing friction for the RS-06 and RS-00; the model takes them as zero.
 * **Link contact parameters**: MuJoCo's defaults; the sources give none.
-* **Wrist camera intrinsics**: on the robot CameraInfo carries the unit's factory calibration, read
-  from the device at run time (`base_realsense_node.cpp` L794-L852); no pinned source has it. The
-  estimate keeps Intel's published D405 field of view, 87° × 58°
-  ([product page](https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html)), as
+* **Wrist camera intrinsics and depth-to-colour extrinsic**: on the robot CameraInfo carries the
+  unit's factory calibration, read from the device at run time (`base_realsense_node.cpp`
+  L794-L852), and librealsense reads the colour-to-depth extrinsic from the device's colour
+  calibration table
+  ([`d400-color.cpp` L67-L70](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/src/ds/d400/d400-color.cpp#L67-L70));
+  no pinned source holds the robot's unit's. The estimate keeps Intel's published D405 field of view,
+  87° × 58°
+  (Intel's product page, [archived copy of 2025-06-12](https://web.archive.org/web/20250612115714id_/https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html),
+  `ros2.yml` source `intel_d405_store`; it states no tolerance on the figure), as
   87° across the 640 px of the guide's 640x360 mode: fx = fy = 320 / tan 43.5° = 337.2 px, square
   pixels (56.2° over the 360 rows), principal point at the image centre (319.5, 179.5), no distortion,
-  colour and aligned depth alike. The depth-to-colour extrinsic is taken as identity. The mount is the
+  colour and aligned depth alike, and takes the depth-to-colour extrinsic as identity, as Intel's D405
+  description places the colour frame at the depth frame
+  ([`_d405.urdf.xacro` L37](https://github.com/IntelRealSense/realsense-ros/blob/9a11121700cb4780e273e34141f6402fe184321d/realsense2_description/urdf/_d405.urdf.xacro#L37)).
+  librealsense's DDS test description of one D405 (`unit-tests/dds/d405.py` at v2.58.1, serial
+  123622270732) conflicts: depth at 640x360 fx = fy 318.19, cx 323.53, cy 178.55, no distortion
+  ([L365-L374](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/unit-tests/dds/d405.py#L365-L374),
+  90.3° × 59.0°); colour fx 323.38, fy 322.48, cx 318.10, cy 177.95 with inverse Brown distortion
+  ([L293-L302](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/unit-tests/dds/d405.py#L293-L302),
+  an entry labelled 640x480 whose principal point is the 640x360 mode's); and a depth-to-colour
+  rotation of 0.32° with a translation of 0.06 mm
+  ([L454-L457](https://github.com/realsenseai/librealsense/blob/bf2778061d5dd29776e9aca8765f75852671760b/unit-tests/dds/d405.py#L454-L457)).
+  Those figures are not used: they are one unit's calibration in a test fixture, not a figure for
+  every D405, the colour entry is mislabelled, and its lens distortion is one the model's pinhole
+  camera (one `fovy`, centred principal point, no distortion) cannot render, so a CameraInfo carrying
+  it would not describe the published image. The 0.32° rotation moves a point at the 0.5 m end of the
+  depth range by 2.8 mm. The device options, for which no other source exists, do come from the same
+  description (below). The mount is the
   community package's own figure, not an estimate of this record, but it is the hand-eye result for
   one unit of one arm and the position of the sensor inside the D405 case is the device's factory
   extrinsic, so `ros2.yml` allows 2 mm on it. The depth range limits 0.07 and 0.5 m are Intel's ideal
   range.
-* The interface's own estimates (the arm joint final-position tolerance of 0.03 rad, the `/tf`
-  rate) are labelled `estimate` in `ros2.yml`.
+* **Wrist camera device options**: the camera node declares the D405's Stereo Module options as
+  parameters with the values the device reports at start (`sensor_params.cpp` L169-L227), which no
+  pinned source gives for this unit. Where the launch sets none (brightness, contrast, gamma, hue,
+  saturation, sharpness, white balance and its auto mode, backlight compensation, power line
+  frequency, output trigger, visual preset, the auto-exposure and auto-gain limits and their
+  toggles) `ros2.yml` takes the values of librealsense's own D405 description at the guide's SDK
+  release (`unit-tests/dds/d405.py` L204-L265 at v2.58.1), with its ranges; the visual preset is
+  declared because that description lists it (advanced mode enabled). The launch's own values
+  (exposure 8500, gain 16, auto exposure on) and the node's (HDR off) are source.
+* The interface's own estimates (the arm joint final-position tolerance of 0.03 rad, the camera
+  field-of-view tolerance of 3.5° — Intel states no tolerance, and the one D405 calibration a pinned
+  source holds is 90.3° wide —, the `/tf` rate) are labelled `estimate` in `ros2.yml`.
 
 The simulated motors. A simulator serves the boot unmodified over a drop-in `motorbridge` whose
 CAN bus and RobStride motors are simulated

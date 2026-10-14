@@ -10,9 +10,10 @@ import time
 import numpy as np
 import pytest
 
-from conftest import SHARED, running_sim
+from conftest import SHARED, running_sim, worktop_object_counts
 
 import protocol
+import worktop_objects
 
 PORT = 9281
 #: the worktop robot of the robot specification
@@ -50,11 +51,14 @@ def test_hello_and_scene(sim):
     assert abs(h["worktop"]["z"] - 1.10001) < 1e-4 and abs(h["floor_z"]) < 0.01
     assert h["worktop"]["name"].startswith("standardislandheight")
     s = c.call("scene")
-    assert s["scene_nbody"] == 242 + 6 and s["nlight"] == 1 and len(s["free_bodies"]) > 10
+    # FloorPlan1's bodies and the six worktop objects' (each its body and the engine model's
+    # bodies inside it)
+    added = worktop_object_counts("molmospaces")
+    assert s["scene_nbody"] == 242 + added["nbody"] and s["nlight"] == 1
+    assert len(s["free_bodies"]) > 10
     # the six worktop objects are the scene's own, there with no robot
     assert set(s["staging"]) == {"scene"}
-    assert sorted(s["staging"]["scene"]["staged"]) == sorted(
-        ["apple", "plate", "bowl", "mug", "banana", "lemon"])
+    assert sorted(s["staging"]["scene"]["staged"]) == sorted(worktop_objects.OBJECTS)
     c.close()
 
 

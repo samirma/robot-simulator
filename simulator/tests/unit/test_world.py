@@ -317,14 +317,55 @@ def test_physics_loop_keeps_real_time():
         w.stop()
 
 
-def test_a_diverging_step_is_undone_not_the_whole_world_reset():
-    """The divergence guard (simulator/README.md, Timing): a step that sends a body's
-    velocity off the scale leaves every position as it was before that step and every
-    velocity zero, with simulation time going on -- MuJoCo's own auto-reset, which would
-    put time, every robot and every scene object back to their initial state, is off."""
+def test_an_unpowered_actuator_applies_no_force_until_powered_again():
+    """World.set_power (the control port's `power`: a servo whose torque is off): unpowered,
+    an actuator applies no force and its joint moves only as the physics moves it -- the
+    AiNex's right elbow yaw, which its servo holds against gravity at home, swings down --
+    and it stays unpowered through a recompile (another robot added); powered again it has
+    the gain and bias its model compiled and holds its joint where it is told."""
+    w, s = make_world()
+    spawn(w, s, "ainex", "floor")
+    name = "ainex/r_el_yaw"
+    act = lambda: mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+    a = act()
+    gain, bias = w.model.actuator_gainprm[a].copy(), w.model.actuator_biasprm[a].copy()
+    j = w.model.actuator_trnid[a][0]
+    qa, va = w.model.jnt_qposadr[j], w.model.jnt_dofadr[j]
+    half_s = int(0.5 / w.model.opt.timestep)
+    for _ in range(half_s):
+        mujoco.mj_step(w.model, w.data)
+    q0 = float(w.data.qpos[qa])
+    assert abs(w.data.qfrc_actuator[va]) > 0.02       # the servo holds it against gravity
+    w.set_power(name, False)
+    assert not w.powered(name)
+    for _ in range(half_s):
+        mujoco.mj_step(w.model, w.data)
+    assert w.data.qfrc_actuator[va] == 0.0
+    assert abs(w.data.qpos[qa] - q0) > 0.05            # limp: it swung under gravity
+    spawn(w, s, "myagv", "floor")                      # a recompile
+    a = act()
+    assert not np.any(w.model.actuator_gainprm[a]) and not np.any(w.model.actuator_biasprm[a])
+    assert all(w.powered(w.model.actuator(i).name) for i in range(w.model.nu)
+               if w.model.actuator(i).name.startswith("myagv/"))
+    j = w.model.actuator_trnid[a][0]
+    qa, va = w.model.jnt_qposadr[j], w.model.jnt_dofadr[j]
+    q1 = float(w.data.qpos[qa])
+    w.set_ctrl({name: q1})
+    w.set_power(name, True)
+    assert w.powered(name)
+    assert np.array_equal(w.model.actuator_gainprm[a], gain)
+    assert np.array_equal(w.model.actuator_biasprm[a], bias)
+    for _ in range(half_s):
+        mujoco.mj_step(w.model, w.data)
+    assert abs(w.data.qpos[qa] - q1) < 0.02 and abs(w.data.qfrc_actuator[va]) > 0.02
+
+
+def test_a_diverging_step_stands_and_the_world_is_not_reset():
+    """simulator/README.md, Timing: a step that sends a body's velocity off the scale
+    stands as the physics computed it -- nothing puts the body back where it was -- and
+    simulation time goes on: MuJoCo's own auto-reset, which would put time, every robot
+    and every scene object back to their initial state, is off."""
     w, s = world_with_loose_objects()
-    logs = []
-    w.log = logs.append
     assert w.model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
     cup = mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_BODY, "cup")
     j = w.model.body_jntadr[cup]
@@ -340,15 +381,12 @@ def test_a_diverging_step_is_undone_not_the_whole_world_reset():
         t_before, q_before = w.call(blow_up)
         time.sleep(0.5)
         with w.lock:
-            t_after, q_after, qv = w.data.time, w.data.qpos.copy(), w.data.qvel.copy()
+            t_after, q_after = w.data.time, w.data.qpos.copy()
     finally:
         w.stop()
-    assert any("physics diverged" in line for line in logs), logs
     assert t_after > t_before + 0.3                          # time went on, not back to 0
-    assert np.all(np.isfinite(q_after)) and np.all(np.abs(qv) < 1.0)
-    assert np.allclose(q_after[a:a + 3], q_before[a:a + 3], atol=1e-3)   # the cup stayed
-    assert np.allclose(q_after, q_before, atol=1e-3)          # and so did everything else
-    # the robot-free test world was never reset to its initial state
+    # the cup was not put back where it was before the step
+    assert not np.allclose(q_after[a:a + 3], q_before[a:a + 3], atol=1e-3)
     assert w.model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
 
 
@@ -417,7 +455,7 @@ def test_scene_objects_exist_without_a_robot_and_survive_every_robot():
 @pytest.mark.parametrize("rid", registry.ids())
 def test_every_registry_robot_loads_as_one_body(rid):
     """Every robot is a single body (spec §2.3): its own model with one
-    top body, starting from its `home` keyframe; no assembly machinery is left."""
+    top body, starting from its `home` keyframe; no assembly machinery."""
     r = registry.get(rid)
     if registry.missing_files(r):
         pytest.skip(f"{rid}: required files are missing (run.sh setup)")
