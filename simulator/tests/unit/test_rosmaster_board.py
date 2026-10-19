@@ -142,3 +142,23 @@ def test_magnetometer_is_the_boards_encoded_microtesla(board):
     # truncated toward zero (not rounded, not floored); -42 wraps to +23.536
     board.feed(0.5)
     assert board.get_magnetometer_data() == pytest.approx((19.306, -10.547, 23.536), abs=1e-9)
+
+
+def test_speeds_follow_the_pace_of_simulated_time(board):
+    """The vendor's odometry and IMU filter integrate over wall time: when the simulation runs
+    at half real time, the encoder speeds and gyro rates are halved, so what they integrate is
+    the motion the simulated robot made."""
+    k = next(m for m in wirecheck.interface("rosmaster_x3_plus")["motions"] if m["id"] == "drive")["kinematics"]
+    r = k["wheel_radius"]
+    joints = {j: [0.0, 0.2 / r, 0.0] for j in ("front_left_joint", "back_left_joint",
+                                              "front_right_joint", "back_right_joint")}
+    imu = {"imu_link": {"accel": [0.0, 0.0, 9.81], "gyro": [0.0, 0.0, 0.4], "quat": [1.0, 0.0, 0.0, 0.0]}}
+    board.link.callback({"joints": joints, "imu": imu}, None)          # no clock in the sample: pace 1
+    assert board.get_motion_data()[0] == pytest.approx(0.2, abs=1e-3) and board.get_gyroscope_data()[2] == 0.4
+    for i in range(11):                                               # 1 s of wall time, 0.5 s simulated
+        board.link.callback({"joints": joints, "imu": imu, "stamp": 100.0 + 0.1 * i, "sim_time": 5.0 + 0.05 * i}, None)
+    assert board.pace == pytest.approx(0.5)
+    assert board.get_motion_data()[0] == pytest.approx(0.1, abs=1e-3) and board.get_gyroscope_data()[2] == pytest.approx(0.2)
+    for i in range(11, 31):                                           # real time again: the window forgets
+        board.link.callback({"joints": joints, "imu": imu, "stamp": 100.0 + 0.1 * i, "sim_time": 5.5 + 0.1 * (i - 10)}, None)
+    assert board.pace == pytest.approx(1.0) and board.get_motion_data()[0] == pytest.approx(0.2, abs=1e-3)

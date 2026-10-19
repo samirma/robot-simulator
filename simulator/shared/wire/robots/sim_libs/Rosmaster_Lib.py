@@ -13,7 +13,11 @@ specification's interface file (robots_specs/rosmaster_x3_plus/ros.yml):
   the motors. No watchdog, and no IMU yaw-hold (the firmware applies it only to FUNC_CAR_RUN
   commands with the adjust bit, which the driver never sends).
 * `get_motion_data()`: the chassis velocity from the wheel encoders (the simulated wheels'
-  speeds through the inverse mixing).
+  speeds through the inverse mixing), times the pace of the simulation (simulated seconds per
+  wall second over the last second of state samples, 1 when it keeps real time): the vendor's
+  odometry integrates these speeds over wall time, so when the simulation falls behind real
+  time (its real-time factor below 1) unscaled speeds would make the odometry report motion
+  the robot never made. The gyroscope's rates are scaled the same way for the IMU filter.
 * `set_uart_servo_angle_array(angles, run_time)` / `set_uart_servo_angle(id, angle, t)`:
   bus servos 1-6 move to their angles over run_time ms (servo deg 90 = joint zero;
   servo 6, the gripper, 30 deg open .. 180 deg closed), run_time as the library sends it
@@ -31,6 +35,7 @@ specification's interface file (robots_specs/rosmaster_x3_plus/ros.yml):
 
 from __future__ import annotations
 
+import collections
 import math
 import struct
 import sys
@@ -50,6 +55,8 @@ WHEELS = ["front_left_joint", "back_left_joint", "front_right_joint", "back_righ
 SERVOS = ["arm_joint1", "arm_joint2", "arm_joint3", "arm_joint4", "arm_joint5", "grip_joint"]
 SERVO_RANGE = [(0, 180), (0, 180), (0, 180), (0, 180), (0, 270), (0, 180)]
 RATE = 100.0
+#: the window (wall s) over which the pace of simulated time is measured
+PACE_WINDOW = 1.0
 #: the local field the magnetometer reads, in microtesla (common.MAG_FIELD_WORLD is in gauss)
 MAG_FIELD_UT = tuple(100.0 * g for g in common.MAG_FIELD_WORLD)
 
@@ -86,6 +93,8 @@ class Rosmaster:
         self.lock = threading.Lock()
         self.state = {}
         self.imu = {}
+        self.pace = 1.0                       # simulated s per wall s (PACE_WINDOW)
+        self.clock = collections.deque()      # (wall stamp, sim_time) of the recent samples
         self.have = threading.Event()
         self.link.subscribe("state", 50.0, self._on_state, joints=True, imu_sites=["imu_link"])
         self.have.wait(10)
@@ -100,6 +109,13 @@ class Rosmaster:
         with self.lock:
             self.state.update(h["joints"])
             self.imu = h.get("imu", {}).get("imu_link", self.imu)
+            if "stamp" in h and "sim_time" in h:
+                self.clock.append((float(h["stamp"]), float(h["sim_time"])))
+                while self.clock[-1][0] - self.clock[0][0] > PACE_WINDOW:
+                    self.clock.popleft()
+                (w0, s0), (w1, s1) = self.clock[0], self.clock[-1]
+                if w1 - w0 >= 0.2 * PACE_WINDOW:
+                    self.pace = min(1.0, max(0.0, (s1 - s0) / (w1 - w0)))
         self.have.set()
 
     def _loop(self):
@@ -148,7 +164,8 @@ class Rosmaster:
     def get_motion_data(self):
         with self.lock:
             fl, bl, fr, br = (self.state.get(j, [0, 0, 0])[1] for j in WHEELS)
-        vx, vy, wz = _plan.mecanum_fk(self.k, [fl, fr, bl, br])
+            pace = self.pace
+        vx, vy, wz = (v * pace for v in _plan.mecanum_fk(self.k, [fl, fr, bl, br]))
         return round(vx, 3), round(vy, 3), round(wz, 3)
 
     def _servo_move(self, i, deg, run_time):
@@ -204,7 +221,8 @@ class Rosmaster:
     def get_gyroscope_data(self):
         with self.lock:
             g = self.imu.get("gyro", [0.0, 0.0, 0.0])
-        return tuple(round(x, 4) for x in g)
+            pace = self.pace
+        return tuple(round(x * pace, 4) for x in g)
 
     def get_magnetometer_data(self):
         with self.lock:
