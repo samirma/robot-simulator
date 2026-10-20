@@ -339,3 +339,31 @@ def test_a_move_time_0_servo_moves_at_its_top_speed_in_elapsed_wall_time(monkeyp
     assert board.link.sent[-1] == ("ctrl", {"head_pan": board.cmd[23]})
     board._tick(t0 + 10.0)                                      # reached: the move ends there
     assert board.cmd[23] == target and 23 not in board.moves
+
+
+def test_the_gyro_reports_the_turn_since_the_last_sample_taken_at_the_simulations_pace(monkeypatch):
+    """A real gyro integrates between reads: the rate is the IMU site's turn since the sample the
+    node last took over the simulated time between them (an instantaneous rate, sampled from a
+    walking body's impacts, does not add up to its turn), times the simulation's pace (the node
+    integrates over wall time)."""
+    import math
+
+    ainex_board, board = _board(monkeypatch)
+    board.enable_reception(True)
+
+    def state(yaw, t, wall, spin=50.0):
+        h = math.radians(yaw) / 2
+        return {"joints": {}, "stamp": wall, "sim_time": t, "imu": {"imu_link": {
+            "accel": [0.0, 0.0, 9.80665], "gyro": [0.0, 0.0, spin], "quat": [math.cos(h), 0.0, 0.0, math.sin(h)]}}}
+
+    board._on_state(state(0.0, 0.0, 100.0), b"")
+    assert abs(board.get_imu()[5] - math.degrees(50.0)) < 1e-6     # nothing taken before: the instantaneous rate
+    board._on_state(state(1.0, 0.01, 100.01), b"")                 # a sample the node misses
+    board._on_state(state(3.0, 0.02, 100.02), b"")
+    assert abs(board.get_imu()[5] - 150.0) < 1e-6                  # 3 deg in 0.02 s since the last one taken
+    for k in range(1, 101):                                         # the simulation at half pace for a second
+        board._on_state(state(3.0 + 0.1 * k, 0.02 + 0.005 * k, 100.02 + 0.01 * k), b"")
+    assert abs(board.pace - 0.5) < 0.01 and abs(board.get_imu()[5] - 0.5 * 10.0 / 0.5) < 0.2
+    board._on_state({"joints": {}, "imu": {"imu_link": {"accel": [0.0, 0.0, 9.80665], "gyro": [0.0, 0.0, 0.3],
+                                                       "quat": [1.0, 0.0, 0.0, 0.0]}}}, b"")
+    assert board.get_imu() is not None and board.taken is None      # no simulated time: nothing to integrate from

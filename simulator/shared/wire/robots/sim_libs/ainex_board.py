@@ -34,7 +34,11 @@ to the simulation:
 * the IMU reports from the IMU site at 200 Hz (estimate: the firmware's report rate is in
   no pinned source; the record takes the node's 100 Hz loop cap as the published rate, so
   the board reports faster than the loop polls and every cycle finds the newest sample):
-  acceleration in g, rates in deg/s, and the magnetometer in its raw unit, microtesla
+  acceleration in g, rates in deg/s (the turn of the IMU site since the sample the node last
+  took, over the simulated time between them, times the pace of the simulation: a real gyro
+  integrates between reads, and the node integrates its rates over wall time; an instantaneous
+  rate sampled from a walking body's impacts lost or added up to 10 deg in a 0.25 m step), and
+  the magnetometer in its raw unit, microtesla
   (ros.yml mag_raw): a fixed local field B (estimate, common.MAG_FIELD_WORLD) in imu_link,
   as the raw reading the vendor's calibration (the /ros_robot_controller/calibration matrix
   of mag_calib.yaml, mag = A raw + b) maps to it, raw = A^-1 (B - b), so /mag is B in
@@ -65,10 +69,27 @@ for _p in (str(_WIRE), str(_WIRE.parent)):
 import common  # noqa: E402
 import numpy as np  # noqa: E402
 
+
+def _R(q):
+    w, x, y, z = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def turn_between(q0, q1):
+    """The rotation vector (rad, in the frame of q0) that turns orientation q0 (w, x, y, z) into
+    q1: what a gyro integrates between two reads."""
+    Rr = _R(q0).T @ _R(q1)
+    ang = math.acos(max(-1.0, min(1.0, (np.trace(Rr) - 1) / 2)))
+    v = np.array([Rr[2, 1] - Rr[1, 2], Rr[0, 2] - Rr[2, 0], Rr[1, 0] - Rr[0, 1]])
+    return v / 2 if ang < 1e-6 else v * ang / (2 * math.sin(ang))
+
 TICKS_PER_RAD = 180 / 3.1415926 / 240 * 1000     # ainex_controller's ENCODER_TICKS_PER_RADIAN
 SERVO_SPEED = math.radians(60) / 0.2               # rad/s: 0.2 s per 60 deg
 RATE = 200.0
 GRAVITY = 9.80665
+PACE_WINDOW = 1.0          # s of wall time over which the simulation's pace is measured
 IMU_REPORT_HZ = 200.0     # estimate, faster than the node's 100 Hz loop (module docstring)
 #: the SDK's pause after each servo configuration write (ros_robot_controller_sdk.py#L395-L431)
 CONFIG_WRITE_S = 0.02
@@ -162,6 +183,8 @@ class Board(Outputs):
         # the board's IMU report is a queue of 1, polled once per node cycle: the pending
         # sample is replaced by each newer one, so the node never takes a stale sample
         self.imu_q: queue.Queue = queue.Queue(maxsize=1)
+        self.taken = None                  # (quat, sim_time) of the last sample the node took
+        self.pace, self.clock = 1.0, []    # simulated s per wall s; (wall, sim) of recent samples
         self.have = threading.Event()
         self.link.subscribe("state", IMU_REPORT_HZ, self._on_state, joints=True,
                             imu_sites=["imu_link"])
@@ -185,17 +208,27 @@ class Board(Outputs):
         if imu is None:
             return
         ax, ay, az = (a / GRAVITY for a in imu["accel"])
-        gx, gy, gz = (math.degrees(g) for g in imu["gyro"])
+        t = h.get("sim_time")
+        if "stamp" in h and t is not None:
+            self.clock = [c for c in self.clock if h["stamp"] - c[0] <= PACE_WINDOW] + [(float(h["stamp"]), float(t))]
+            (w0, s0), (w1, s1) = self.clock[0], self.clock[-1]
+            if w1 - w0 >= 0.2 * PACE_WINDOW:
+                self.pace = min(1.0, max(0.0, (s1 - s0) / (w1 - w0)))
+        rate = imu["gyro"]
+        if self.taken is not None and t is not None and t > self.taken[1]:
+            rate = self.pace * turn_between(self.taken[0], imu["quat"]) / (t - self.taken[1])
+        gx, gy, gz = (math.degrees(g) for g in rate)
         field = np.array(common.world_to_sensor(imu["quat"], MAG_FIELD_T))
         mx, my, mz = (float(v) for v in self.mag_inv @ (field - self.mag_b))
+        item = ((ax, ay, az, gx, gy, gz, mx, my, mz), (imu["quat"], t))
         try:
-            self.imu_q.put_nowait((ax, ay, az, gx, gy, gz, mx, my, mz))
+            self.imu_q.put_nowait(item)
         except queue.Full:
             try:
                 self.imu_q.get_nowait()
             except queue.Empty:
                 pass
-            self.imu_q.put_nowait((ax, ay, az, gx, gy, gz, mx, my, mz))
+            self.imu_q.put_nowait(item)
 
     def _loop(self):
         dt = 1.0 / RATE
@@ -394,9 +427,12 @@ class Board(Outputs):
         if not self.enable_recv:
             return None
         try:
-            return self.imu_q.get_nowait()
+            sample, self.taken = self.imu_q.get_nowait()
         except queue.Empty:
             return None
+        if self.taken[1] is None:
+            self.taken = None
+        return sample
 
     def get_battery(self):
         if not self.enable_recv:
