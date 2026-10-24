@@ -320,7 +320,13 @@ port; it is a known gap.
 
 Robots move only through contact of their own wheels (mecanum rollers modelled in the
 robot models), feet and grippers. `spawn.sh` watches its wire (container state and a
-rosapi node check every 2 s) and ends the spawn, removing everything, when it fails. A ROS 1
+rosapi node check every 2 s) and ends the spawn, removing everything, when it fails. Stock
+rosapi can die of a client's call -- rosapi 2.7.1 on Jazzy dies of any `/rosapi/action_type`
+call (`'Rosapi' object has no attribute 'get_action_names_and_types'`) -- and its launch does
+not restart it. That is not a wire failure: the robot stays, `/rosapi/*` stays unavailable on
+that wire as on a robot running the same rosbridge_suite, `spawn.sh` logs why, and the check
+becomes rosbridge answering its own node's `get_parameters` (ROS 1: `get_loggers`) with no
+other process of the wire reported dead (`lost process(es) ...`). A ROS 1
 node killed without unregistering stays on the master's list, so a ROS 1 wire also asks
 each recorded node's XML-RPC server every 2 s and ends itself, reporting
 `lost node(s) ...`, when one stops answering.

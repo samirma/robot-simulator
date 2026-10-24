@@ -95,14 +95,14 @@ class Rosapi:
         self.error = error or RuntimeError("/rosapi/nodes failed: Service /rosapi/nodes does "
                                            "not exist")
 
-    def call(self, service, timeout=10.0):
+    def call(self, service, args=None, timeout=10.0):
         self.calls += 1
         if self.calls <= self.failures:
             raise self.error
         return {"nodes": ["/reBotArmController"]}
 
 
-def watch(monkeypatch, rb, until):
+def watch(monkeypatch, rb, until, logfile=None):
     clock = FakeClock()
     monkeypatch.setattr(spawn, "time", clock)
     monkeypatch.setattr(spawn, "docker",
@@ -110,9 +110,10 @@ def watch(monkeypatch, rb, until):
     sp = spawn.Spawn(argparse.Namespace(robot="rebot_b601_rs", placement="worktop", sim_port=9179,
                                         port=9178))
     sp.done = ClockedDone(clock, until)
-    sp.wire = spawn.Wire(None, 9178, "rsim-9179-rebot_b601_rs-main")
+    sp.wire = spawn.Wire(argparse.Namespace(dialect="ros2"), 9178, "rsim-9179-rebot_b601_rs-main")
     sp.wire.required_nodes = ["/reBotArmController"]
     sp.wire.rb = rb
+    sp.wire.logfile = logfile
     sp._container_running = lambda name: True
     start = clock.now
     sp.watch()
@@ -141,3 +142,84 @@ def test_a_closed_rosbridge_ends_the_spawn_at_once(monkeypatch):
     assert sp.exit_code == spawn.EXIT_FAILED
     assert "stopped serving (rosbridge: rosbridge connection closed)" in sp.reason
     assert elapsed < 10
+
+
+#: what the reBot wire's log held when rosapi died of an /rosapi/action_type call (e203)
+ROSAPI_DEATH = """\
+[rosapi_node-2]     return node.get_action_names_and_types()
+[rosapi_node-2]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rosapi_node-2] AttributeError: 'Rosapi' object has no attribute 'get_action_names_and_types'. Did you mean: 'get_topic_names_and_types'?
+[ERROR] [rosapi_node-2]: process has died [pid 89, exit code 1, cmd '/opt/ros/jazzy/lib/rosapi/rosapi_node --ros-args -r __node:=rosapi -r __ns:=/'].
+"""
+
+
+class DeadRosapi:
+    """A wire whose rosapi dies at its `dies_at`-th call (its death then in the wire's log)
+    while rosbridge goes on answering its own node's services, until its `probe_fails_at`-th
+    probe; at its `lost_at`-th probe another process of the wire is reported dead."""
+
+    def __init__(self, logfile, dies_at=3, probe_fails_at=None, lost_at=None):
+        self.closed = threading.Event()
+        self.logfile, self.dies_at = logfile, dies_at
+        self.probe_fails_at, self.lost_at = probe_fails_at, lost_at
+        self.calls, self.probes = [], 0
+
+    def call(self, service, args=None, timeout=10.0):
+        self.calls.append(service)
+        if service.startswith("/rosapi/"):
+            if len(self.calls) == self.dies_at:
+                with open(self.logfile, "a") as f:
+                    f.write(ROSAPI_DEATH)
+            if len(self.calls) >= self.dies_at:
+                raise RuntimeError(f"{service} failed: Service {service} does not exist")
+            return {"nodes": ["/reBotArmController"]}
+        assert (service, args) == spawn.ROSBRIDGE_PROBE["ros2"]
+        self.probes += 1
+        if self.probes == self.lost_at:
+            with open(self.logfile, "a") as f:
+                f.write("[ERROR] [robot_state_publisher-2]: process has died [pid 90, exit code "
+                        "-11, cmd '/opt/ros/jazzy/lib/robot_state_publisher/robot_state_publisher']."
+                        "\n")
+        if self.probe_fails_at is not None and self.probes >= self.probe_fails_at:
+            raise RuntimeError(f"{service} failed: Service {service} does not exist")
+        return {"values": [{"type": 2, "integer_value": 9178}]}
+
+
+def test_a_dead_rosapi_does_not_end_the_spawn(monkeypatch, tmp_path, capsys):
+    """Stock rosapi 2.7.1 on Jazzy dies of any /rosapi/action_type call and is not restarted;
+    the robot's interface is still served, so the robot stays, watched through rosbridge."""
+    log = tmp_path / "wire.log"
+    log.write_text("[wire] RSIM-WIRE-READY rebot_b601_rs: 3 nodes\n")
+    rb = DeadRosapi(log)
+    sp, _ = watch(monkeypatch, rb, until=300, logfile=log)
+    assert (sp.exit_code, sp.reason) == (0, "")
+    assert sp.wire.rosapi_died and rb.probes > 100
+    err = capsys.readouterr().err
+    assert "the wire's rosapi died (AttributeError: 'Rosapi' object has no attribute " \
+           "'get_action_names_and_types'" in err and "the robot stays" in err
+
+
+def test_another_process_lost_after_rosapi_died_ends_the_spawn(monkeypatch, tmp_path):
+    log = tmp_path / "wire.log"
+    log.write_text("")
+    sp, _ = watch(monkeypatch, DeadRosapi(log, lost_at=5), until=300, logfile=log)
+    assert sp.exit_code == spawn.EXIT_FAILED
+    assert sp.reason == "the wire lost process(es) robot_state_publisher"
+
+
+def test_a_lasting_rosbridge_error_after_rosapi_died_ends_the_spawn(monkeypatch, tmp_path):
+    log = tmp_path / "wire.log"
+    log.write_text("")
+    sp, elapsed = watch(monkeypatch, DeadRosapi(log, probe_fails_at=5), until=300, logfile=log)
+    assert sp.exit_code == spawn.EXIT_FAILED
+    assert "stopped serving (rosbridge failing" in sp.reason
+    assert elapsed < 4 * 2 + spawn.WIRE_SILENCE + 10
+
+
+def test_a_failing_rosapi_that_did_not_die_still_ends_the_spawn(monkeypatch, tmp_path):
+    """rosapi failing with no death in the wire's log is the wire not serving, as before."""
+    log = tmp_path / "wire.log"
+    log.write_text("[ERROR] [x]: something else\n")
+    sp, elapsed = watch(monkeypatch, Rosapi(failures=10**6), until=120, logfile=log)
+    assert "stopped serving (rosapi failing" in sp.reason
+    assert spawn.WIRE_SILENCE <= elapsed < spawn.WIRE_SILENCE + 5

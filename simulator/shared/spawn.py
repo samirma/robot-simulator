@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -42,6 +43,17 @@ READY_TIMEOUT = 300.0
 READY_MARK = "RSIM-WIRE-READY"
 #: a wire whose rosapi stays silent or failing this long has stopped serving
 WIRE_SILENCE = 30.0
+#: a process's death as the wire's log reports it: ROS 2 launch's "[ERROR] [rosapi_node-2]:
+#: process has died [pid ...]", roslaunch's "[rosapi-2] process has died [pid ...]", and the
+#: supervisor's "[wire] process <label> exited with status N" for the processes it started
+DIED = re.compile(r"\[([^\]\s]+)-\d+\]:? process has died|^\[wire\] process (.+) exited with status")
+#: rosapi's process, as ROS 2 launch (its executable) and roslaunch (its node) name it
+ROSAPI = ("rosapi_node", "rosapi")
+#: the error rosapi died of, as its traceback's last line reaches the wire's log
+ROSAPI_ERROR = re.compile(r"\[rosapi(?:_node)?-\d+\] (\w+(?:Error|Exception)\b.*)")
+#: a call rosbridge answers without rosapi: a client-library service of its own node
+ROSBRIDGE_PROBE = {"ros1": ("/rosbridge_websocket/get_loggers", {}),
+                   "ros2": ("/rosbridge_websocket/get_parameters", {"names": ["port"]})}
 
 EXIT_REFUSED = 2
 EXIT_FAILED = 1
@@ -216,6 +228,12 @@ class Wire:
         self.required_nodes: list = []
         self.distro = None
         self.logfile: Path | None = None
+        #: how far `Spawn._died` has read the log, the processes it found dead there, the
+        #: error rosapi died of, and whether rosapi is gone
+        self.log_pos = 0
+        self.died: list = []
+        self.rosapi_error = ""
+        self.rosapi_died = False
 
     def describe(self) -> str:
         label = f"ROS {'1' if self.robot.dialect == 'ros1' else '2'} {self.distro}"
@@ -401,6 +419,12 @@ class Spawn:
     # -------------------------------------------------------------- foreground
 
     def watch(self):
+        """Until the spawn ends: every 2 s, the wire's container is running and its rosapi
+        lists every required node. Stock rosapi can die of a client's call (rosapi 2.7.1 on
+        ROS 2 Jazzy dies of any /rosapi/action_type call) and its launch does not restart it;
+        the robot's interface is still served, so the robot stays, and from then on rosbridge
+        answering its own node's service, with no other process of the wire dead, is the
+        check."""
         w = self.wire
         last_probe = 0.0
         unanswered_since = None
@@ -414,9 +438,26 @@ class Spawn:
             try:
                 if w.rb is None or w.rb.closed.is_set():
                     w.rb = Rosbridge("127.0.0.1", w.port, timeout=3.0)
-                missing = self._missing_nodes(w)
+                if w.rosapi_died:
+                    w.rb.call(*ROSBRIDGE_PROBE[w.robot.dialect], timeout=10)
+                    lost = [p for p in self._died(w) if p not in ROSAPI]
+                    if lost:
+                        self.finish(EXIT_FAILED, f"the wire lost process(es) {', '.join(lost)}")
+                        return
+                    missing = []
+                else:
+                    missing = self._missing_nodes(w)
                 unanswered_since = None
             except (TimeoutError, RuntimeError) as exc:
+                if not w.rosapi_died and any(p in ROSAPI for p in self._died(w)):
+                    w.rosapi_died = True
+                    unanswered_since = None
+                    cause = f" ({w.rosapi_error})" if w.rosapi_error else ""
+                    log(f"the wire's rosapi died{cause}; its launch does not restart it, so "
+                        "/rosapi/* stays unavailable on this wire, as on a robot running the "
+                        "same rosbridge_suite; the robot stays: rosbridge still serves its "
+                        "interface")
+                    continue
                 # rosapi answers one request at a time and a client may keep it busy, and
                 # rosbridge answers "Service ... does not exist" when the client it makes for
                 # a call does not find the server within 1 s (rosbridge_library
@@ -426,8 +467,9 @@ class Spawn:
                 unanswered_since = unanswered_since or now
                 if now - unanswered_since >= WIRE_SILENCE:
                     how = "silent" if isinstance(exc, TimeoutError) else f"failing ({exc})"
-                    self.finish(EXIT_FAILED, f"the wire stopped serving (rosapi {how} for "
-                                             f"{WIRE_SILENCE:.0f} s)")
+                    self.finish(EXIT_FAILED, f"the wire stopped serving "
+                                             f"({'rosbridge' if w.rosapi_died else 'rosapi'} "
+                                             f"{how} for {WIRE_SILENCE:.0f} s)")
                     return
                 continue
             except (OSError, WebSocketClosed, RuntimeError) as exc:
@@ -437,6 +479,25 @@ class Spawn:
             if missing:
                 self.finish(EXIT_FAILED, f"the wire lost node(s) {', '.join(missing)}")
                 return
+
+    def _died(self, w: Wire) -> list:
+        """The wire's processes its log reports dead so far, in order, reading the log on
+        from where the last call stopped (and noting the error rosapi died of)."""
+        if w.logfile is None or not w.logfile.exists():
+            return w.died
+        with open(w.logfile, "rb") as f:
+            f.seek(w.log_pos)
+            chunk = f.read()
+        chunk = chunk[:chunk.rfind(b"\n") + 1]
+        w.log_pos += len(chunk)
+        for line in chunk.decode(errors="replace").splitlines():
+            m = DIED.search(line)
+            if m and (m.group(1) or m.group(2)) not in w.died:
+                w.died.append(m.group(1) or m.group(2))
+            m = ROSAPI_ERROR.search(line)
+            if m:
+                w.rosapi_error = m.group(1)
+        return w.died
 
     def _wire_reason(self, w: Wire, default: str) -> str:
         """Why the wire ended: its own report (a lost node) when it gave one -- waiting
