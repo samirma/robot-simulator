@@ -88,25 +88,33 @@ def test_drives_stay_within_the_guaranteed_travel(rid):
 def test_ainex_walk_stays_within_the_guaranteed_travel():
     """Workspace spec §3: the AiNex walk stays within the forward travel a floor placement
     guarantees. A passing walk moves at most its commanded distance -- the recorded
-    example's x_move_amplitude per step, one step per gait period as the record defines it
+    example's advance per gait period as the record defines it
     (motions[walk].command.step_definition), over the walk plus the period the stop completes
     and one more for its start -- widened by the recorded acceptance bound."""
     walk = evidence.motion_row("ainex", "walk")
     ex = walk["command"]["example"]["set_param"]
-    period = ex["period_time"] / 1000.0
+    per_period, period = evidence.ainex_walk_period(walk, ex)
     periods = math.ceil(evidence.AINEX_WALK_S / period) + 2
-    commanded = ex["x_move_amplitude"] * periods / evidence.ainex_walk_step_periods(walk)
+    commanded = per_period * periods
     reach = commanded + evidence.bound_of(evidence.tolerance("ainex", "walk displacement"), commanded)
     assert 0 < reach <= GUARANTEED["forward"], reach
 
 
-def test_ainex_walk_step_is_read_from_the_record():
-    """The walk's step definition comes from the record; a record that drops it fails loudly."""
+def test_ainex_walk_period_is_read_from_the_record():
+    """The walk's advance per gait period and the period's wall time come from the record
+    (command.advance_per_period, gait.defaults); a record that drops either fails loudly."""
     walk = evidence.motion_row("ainex", "walk")
-    assert evidence.ainex_walk_step_periods(walk) == 1
-    changed = {"command": dict(walk["command"], step_definition=None)}
-    with pytest.raises(ValueError, match="one gait period"):
-        evidence.ainex_walk_step_periods(changed)
+    ex = walk["command"]["example"]["set_param"]
+    factor = walk["command"]["advance_per_period"]["x_move_amplitude"]
+    gait = walk["gait"]["defaults"]
+    per_period, period = evidence.ainex_walk_period(walk, ex)
+    assert per_period == pytest.approx(factor * ex["x_move_amplitude"])
+    assert period == pytest.approx(ex["period_time"] / 1000.0 / gait["trajectory_step_s"]
+                                   * gait["servo_control_cycle"])
+    for changed in ({"command": dict(walk["command"], advance_per_period=None), "gait": walk["gait"]},
+                    {"command": walk["command"], "gait": {}}):
+        with pytest.raises(ValueError, match="advance per gait period"):
+            evidence.ainex_walk_period(changed, ex)
 
 
 def test_rebot_finger_scale_is_read_from_the_record():

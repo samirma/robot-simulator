@@ -53,7 +53,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import yaml
@@ -1039,23 +1039,29 @@ def rosmaster_arm_motions(ctx: Ctx) -> List[dict]:
 # --------------------------------------------------------------------------- AiNex
 
 #: How long the AiNex walks before the recorded stop, s. With the recorded example's
-#: x_move_amplitude per gait period (plus the step cycle the stop completes) and the walk's
+#: advance per gait period (plus the step cycle the stop completes) and the walk's
 #: acceptance bound, the walk stays inside the forward travel a floor placement guarantees
 #: (simulator spec §2.3: 0.5 m; tests/test_evidence_script.py checks it).
 AINEX_WALK_S = 4.0
 
 
-def ainex_walk_step_periods(walk: dict) -> int:
-    """Gait periods per walk step, as the AiNex record defines it
-    (motions[walk].command.step_definition: the amplitudes are per step and
-    one step is one gait period, so the nominal commanded displacement is x_move_amplitude per
-    completed gait period). A record that stops saying so fails the walk, naming the change."""
+def ainex_walk_period(walk: dict, prm: dict) -> Tuple[float, float]:
+    """(the nominal commanded advance per completed gait period, m; a gait period's wall time,
+    s) for the walk parameters `prm`, as the AiNex record defines them
+    (motions[walk].command.step_definition): the gait engine moves each foot
+    advance_per_period.x_move_amplitude times x_move_amplitude per period, and a period is
+    period_time / trajectory_step_s servo frames of servo_control_cycle (gait.defaults). A
+    record that stops saying so fails the walk, naming the change."""
     cmd = walk["command"]
-    unit = next(f["unit"] for f in cmd["fields"] if f["field"] == "x_move_amplitude")
-    if not cmd.get("step_definition") or "one step = one gait period" not in unit:
-        raise ValueError("robots_specs/ainex/ros.yml no longer defines a walk step as one gait "
-                         f"period (x_move_amplitude unit {unit!r}); update the walk judgement")
-    return 1
+    factor = (cmd.get("advance_per_period") or {}).get("x_move_amplitude")
+    gait = (walk.get("gait") or {}).get("defaults") or {}
+    if not cmd.get("step_definition") or not factor or not gait.get("trajectory_step_s") \
+            or not gait.get("servo_control_cycle"):
+        raise ValueError("robots_specs/ainex/ros.yml no longer gives the walk's advance per gait "
+                         "period (command.advance_per_period) or its servo frame timing "
+                         "(gait.defaults); update the walk judgement")
+    period = float(prm["period_time"]) / 1000.0 / gait["trajectory_step_s"] * gait["servo_control_cycle"]
+    return float(factor) * float(prm["x_move_amplitude"]), period
 
 
 def ainex_init_pose() -> Dict[str, float]:
@@ -1322,12 +1328,11 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
             t_true = next((t for t, s in states if s), None)
             t_false = next((t for t, s in reversed(states) if not s), None)
             walked = (t_false - t_true) if (t_true and t_false and t_false > t_true) else (t_stop_ret - t_start)
-            # the nominal commanded displacement: x_move_amplitude per step, a step being
-            # ainex_walk_step_periods() gait periods, over the gait periods completed
-            period = float(prm["period_time"]) / 1000.0
+            # the nominal commanded displacement: the record's advance per gait period over
+            # the gait periods completed (ainex_walk_period)
+            per_period, period = ainex_walk_period(walk, prm)
             completed = int(round(walked / period))
-            steps = completed / ainex_walk_step_periods(walk)
-            commanded = amp * steps
+            commanded = per_period * completed
             b = bound_of(t_walk, commanded)
             settle = math.hypot(r2["pos"][0] - r1["pos"][0], r2["pos"][1] - r1["pos"][1])
             problems = []
@@ -1353,12 +1358,15 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                              "returned_after_s": round(t_stop_ret - t_stop_call, 3)},
                     "feedback": "/walking/is_walking (state) + sim-port base pose (no odometry on the wire)",
                     "is_walking": [[round(t - t_start, 3), s] for t, s in states],
-                    "walking_time_s": round(walked, 3), "period_time_s": period,
+                    "walking_time_s": round(walked, 3),
+                    "period_time_s": float(prm["period_time"]) / 1000.0, "period_wall_s": period,
                     "gait_periods_completed": completed,
                     "commanded": {"forward_m": round(commanded, 4),
-                                  "derivation": f"x_move_amplitude {amp} m per step x {steps:g} steps "
-                                                f"({completed} completed gait periods of {period} s, one "
-                                                "step per period: motions[walk].command.step_definition)"},
+                                  "derivation": f"{per_period:.4f} m per gait period (advance_per_period."
+                                                f"x_move_amplitude x x_move_amplitude {amp} m) x {completed} "
+                                                f"completed gait periods of {period:g} s (period_time / "
+                                                "trajectory_step_s x servo_control_cycle: "
+                                                "motions[walk].command.step_definition)"},
                     "measured": {"forward_m": round(fwd, 4), "left_m": round(lat, 4),
                                  "heading_drift_rad": round(drift, 4),
                                  "height_change_m": round(r1["pos"][2] - r0["pos"][2], 4)},
@@ -1368,7 +1376,8 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
                     "bound": {"figure": t_walk["figure"], "tolerance": t_walk["tolerance"],
                               "bound": round(b, 4), "drift": t_drift["tolerance"],
                               "rule": "forward > 0 and |forward - commanded| <= relative*commanded (commanded = "
-                                      "x_move_amplitude per completed gait period); |heading drift| <= "
+                                      "advance_per_period.x_move_amplitude x x_move_amplitude per "
+                                      "completed gait period); |heading drift| <= "
                                       "the drift tolerance; is_walking ends False; harness heuristics: body "
                                       f"height change <= {WALK_FALL_M} m (not fallen) and still (< {WALK_STILL_M} m "
                                       "from 1 s to 2 s) after the stop"},
@@ -1860,7 +1869,9 @@ def write_index(out_root: Path) -> dict:
           "and turn; each head joint; walk; arm; gripper; action group). Base motions: 0.25 m "
           "forward/back and 0.20 m left/right at 0.2 m/s and a 1 rad turn at 0.5 rad/s; the AiNex "
           f"walks {AINEX_WALK_S:g} s with the recorded example's step, its commanded displacement "
-          "x_move_amplitude per completed gait period (the record's step definition); all within "
+          "advance_per_period.x_move_amplitude times x_move_amplitude per completed gait period, a "
+          "period lasting period_time / trajectory_step_s servo frames (the record's step "
+          "definition); all within "
           "the placement's guaranteed travel. The AiNex action group is its record's `smoke_example`, "
           "an estimated group (`smoke_example_basis: estimate`, robots_specs/ainex/action_groups.yml): "
           "no vendor group is in a pinned source. The interface records no feedback for it, so the "

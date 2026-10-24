@@ -82,26 +82,30 @@ def walk_row(rid):
     return next((m for m in interface(rid).get("motions") or [] if m["id"] == "walk"), None)
 
 
-def walk_step_periods(rid):
-    """Gait periods per walk step, as the robot's record defines it
-    (`motions[walk].command.step_definition`; x_move_amplitude in m per step, one step = one
-    gait period)."""
-    cmd = walk_row(rid)["command"]
-    unit = next(f["unit"] for f in cmd["fields"] if f["field"] == "x_move_amplitude")
-    assert cmd.get("step_definition") and "one step = one gait period" in unit, \
-        f"{rid}: the record no longer defines a walk step as one gait period ({unit!r})"
-    return 1
+def walk_period(rid, prm):
+    """(the nominal advance per completed gait period, m; a gait period's wall time, s), as the
+    robot's record defines them (`motions[walk].command.step_definition`:
+    advance_per_period.x_move_amplitude times x_move_amplitude per period, a period being
+    period_time / trajectory_step_s servo frames of servo_control_cycle, `gait.defaults`)."""
+    walk = walk_row(rid)
+    factor = (walk["command"].get("advance_per_period") or {}).get("x_move_amplitude")
+    gait = (walk.get("gait") or {}).get("defaults") or {}
+    assert walk["command"].get("step_definition") and factor and gait.get("trajectory_step_s") \
+        and gait.get("servo_control_cycle"), \
+        f"{rid}: the record no longer gives the walk's advance per gait period or its frame timing"
+    return (factor * prm["x_move_amplitude"],
+            prm["period_time"] / 1000.0 / gait["trajectory_step_s"] * gait["servo_control_cycle"])
 
 
 def check_walk(d, rid, m):
-    """A passing walk against the record: its commanded displacement is x_move_amplitude per
-    completed gait period, and the measured forward displacement is within the recorded
+    """A passing walk against the record: its commanded displacement is the record's advance
+    per completed gait period, and the measured forward displacement is within the recorded
     walk-displacement tolerance of it (`tolerances`)."""
     prm = m["command"]["set_param"]
-    period = prm["period_time"] / 1000.0
+    per_period, period = walk_period(rid, prm)
     periods = m["gait_periods_completed"]
     assert periods >= 1 and periods == round(m["walking_time_s"] / period), (d, periods, m["walking_time_s"])
-    commanded = prm["x_move_amplitude"] * periods / walk_step_periods(rid)
+    commanded = per_period * periods
     assert m["commanded"]["forward_m"] == pytest.approx(commanded, abs=1e-4), (d, m["commanded"])
     tol = next(t["tolerance"] for t in interface(rid)["tolerances"]
                if t["figure"].startswith("walk displacement"))

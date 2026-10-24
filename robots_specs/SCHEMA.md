@@ -252,7 +252,9 @@ files and defaults); in `command`: `notes`, `source`, `sequence` (a multi-step c
 flow), `alternative` (another vendor command path for the same motion), `also` (further
 endpoints accepting the same command), `servo_profile` (servo speed/acceleration the
 hardware layer writes), `step_definition` with `step_definition_source` (what one step of
-a walk command is, and so the nominal displacement it commands), and `estimated_groups`
+a walk command is, and so the nominal displacement it commands), `advance_per_period`
+(a walk's commanded advance per gait period in multiples of each amplitude field, keyed by
+field, with `basis` and `method`), and `estimated_groups`
 with `smoke_example` and `smoke_example_basis: estimate` (an action-group motion whose vendor
 groups are in no pinned source: the file of estimated groups and the playable example); in
 `stop`: `notes`.

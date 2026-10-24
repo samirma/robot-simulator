@@ -1393,9 +1393,9 @@ motions:
         /walking/command {command: "start"}. The gait engine keeps walking with those
         parameters until stopped (period_times 0) or for period_times steps.
       fields:
-        - {field: x_move_amplitude, unit: "m per step, one step = one gait period", min: -0.05, max: 0.05, notes: "The step this length is per is one gait period (see walk.step_definition); the nominal commanded advance is x_move_amplitude per completed gait period", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L72"}
-        - {field: y_move_amplitude, unit: "m per step, one step = one gait period", min: -0.05, max: 0.05, notes: "As x_move_amplitude (walk.step_definition)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L73"}
-        - {field: angle_move_amplitude, unit: "deg per step, one step = one gait period", min: -10, max: 10, notes: "As x_move_amplitude (walk.step_definition)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L77"}
+        - {field: x_move_amplitude, unit: "m (the gait engine's forward amplitude; GaitManager's step length, one step = one gait period)", min: -0.05, max: 0.05, notes: "Not the advance per step: per completed gait period the gait engine moves each foot advance_per_period.x_move_amplitude (3.9) times it forward relative to the other (walk.step_definition)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L72"}
+        - {field: y_move_amplitude, unit: "m (the gait engine's sideways amplitude; one step = one gait period)", min: -0.05, max: 0.05, notes: "Per completed gait period the gait engine moves each foot advance_per_period.y_move_amplitude (1.95) times it sideways (walk.step_definition)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L73"}
+        - {field: angle_move_amplitude, unit: "deg (the gait engine's turn amplitude; one step = one gait period)", min: -10, max: 10, notes: "Per completed gait period the gait engine turns each foot advance_per_period.angle_move_amplitude (1.95) times it (walk.step_definition)", source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L77"}
         - {field: z_move_amplitude, unit: m (foot lift), min: 0.0, max: 0.05, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L75"}
         - {field: init_z_offset, unit: m (body lowered from full stretch), min: 0.015, max: 0.06, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L70"}
         - {field: y_swap_amplitude, unit: m, min: 0.0, max: 0.05, source: "https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L81"}
@@ -1418,19 +1418,44 @@ motions:
         above and reads none of balance_enable, balance_hip_roll_gain, balance_knee_gain,
         balance_ankle_roll_gain and balance_ankle_pitch_gain: the balance fields are ignored.
       step_definition: >-
-        A walk command's amplitudes are per step, and a step is one gait
-        period: GaitManager names x_amplitude / y_amplitude the step length ("步幅", m) and
-        rotation_angle the turn (deg) per step, period_time the gait period (ms) and step_num the
-        number of steps (gait_manager.py#L165-L174, #L199-L204), and ainex_controller counts one
-        step each time the gait engine completes a period (times_stamp reaching period_time,
-        ainex_controller.py#L234-L242). The nominal commanded displacement is therefore
-        x_move_amplitude (and y_move_amplitude, angle_move_amplitude) per completed gait period:
-        at the example's 0.013 m and 400 ms, 0.0325 m/s. How far the body actually advances in
-        one period is computed inside the closed walking_module.so (its symbols x_move_amplitude_,
-        x_move_period_time_, ssp_time_ and wSin resemble those of a sinusoidal ROBOTIS-OP-style gait,
-        whose source is not published), so the real advance per period is not established from
-        source; it needs measurement on the real robot.
+        GaitManager names x_amplitude / y_amplitude the step length ("步幅", m) and rotation_angle the
+        turn (deg) per step, period_time the gait period (ms) and step_num the number of steps
+        (gait_manager.py#L165-L174, #L199-L204), and ainex_controller counts one step each time the
+        gait engine completes a period (times_stamp reaching period_time,
+        ainex_controller.py#L234-L242): a step is one gait period. The amplitudes are not the
+        advance per step. The gait engine (walking_module.so, closed) run on its own with the
+        walking_param.yaml defaults, its joint goals taken through the URDF's leg kinematics (with
+        joint_directions), lifts each foot once per period and sets it down, relative to the foot
+        standing on the ground, 3.9 times x_move_amplitude further forward than it lifted it (50.8
+        mm at 0.013 m, 101.6 mm at 0.026 m, 152.3 mm at 0.039 m; the same at period_time 300 and 600
+        ms), 1.95 times y_move_amplitude further sideways (25.3 mm at 0.013 m) and turned 1.95 times
+        angle_move_amplitude (3.9 deg at 2 deg; 19.1 deg at 10 deg) (advance_per_period). The
+        nominal commanded displacement is therefore advance_per_period times the amplitude per
+        completed gait period, with no slip: at the example's 0.013 m, 0.0508 m per period. A period
+        is period_time of gait time: ainex_controller's run loop advances the gait engine by
+        trajectory_step_s per servo frame and sends a frame at most every servo_control_cycle,
+        waiting longer when a joint would move faster than 0.2 s / 60 deg
+        (ainex_controller.py#L182-L233), so a period lasts at least period_time / trajectory_step_s
+        x servo_control_cycle of wall time: 1.0 s at the example's 400 ms. How far the real robot
+        advances, with its feet slipping, is not measured.
+      advance_per_period:
+        x_move_amplitude: 3.9
+        y_move_amplitude: 1.95
+        angle_move_amplitude: 1.95
+        basis: source
+        method: >-
+          Derived from the pinned sources, not measured: walking_module.so and kinematics.so of
+          the pinned revision run offline (WalkingModule(LegIK(), walking_param.yaml, the
+          controller's joint_index, trajectory_step_s), start(), run() per frame), each frame's
+          joint goals put through the URDF's leg kinematics with joint_directions, and the swing
+          foot's displacement and turn over each swing measured in the frame of the foot on the
+          ground; the factors are those displacements over the amplitude.
       step_definition_source:
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/walking_module.so
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/kinematics.so
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/config/walking_param.yaml
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L140-L151
+        - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L182-L246
         - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/src/ainex_kinematics/gait_manager.py#L165-L174
         - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_driver/ainex_kinematics/scripts/ainex_controller.py#L234-L242
       example:
@@ -1646,8 +1671,8 @@ tolerances:
     notes: >-
       No manufacturer walking speed or accuracy is published and the gait engine is a closed
       binary; real small-humanoid walking slips and drifts. Checked by sign and magnitude
-      within +-50 % of the nominal commanded displacement, x_move_amplitude per completed gait
-      period (motions[walk].command.step_definition).
+      within +-50 % of the nominal commanded displacement, advance_per_period.x_move_amplitude
+      times x_move_amplitude per completed gait period (motions[walk].command.step_definition).
   - figure: walk heading drift during a straight walk
     applies_to: walk
     tolerance: {absolute: 0.35, unit: rad}

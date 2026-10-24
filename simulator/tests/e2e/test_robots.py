@@ -676,14 +676,18 @@ def _yaw(q):
 def ainex_walk(port, sim_port):
     """A timed straight walk with the recorded example's parameters, then the recorded stop:
     (problems, forward displacement). The displacement is judged against the nominal
-    commanded one -- x_move_amplitude per completed gait period, the record's
-    `motions[walk].command.step_definition` -- within the recorded "walk displacement"
-    tolerance; the stop blocks until the step cycle ends, so start to stop's return is a
-    whole number of gait periods."""
+    commanded one -- advance_per_period.x_move_amplitude times x_move_amplitude per completed
+    gait period, the record's `motions[walk].command.step_definition` -- within the recorded
+    "walk displacement" tolerance. The stop blocks until the step cycle ends, so start to
+    stop's return is a whole number of gait periods, each period_time / trajectory_step_s
+    servo frames of servo_control_cycle (the record's gait defaults)."""
     out = []
-    ex = motion_row(wirecheck.interface("ainex"), "walk")["command"]["example"]
+    walk = motion_row(wirecheck.interface("ainex"), "walk")
+    ex = walk["command"]["example"]
     prm = ex["set_param"]
-    period = float(prm["period_time"]) / 1000.0
+    gait = walk["gait"]["defaults"]
+    period = float(prm["period_time"]) / 1000.0 / gait["trajectory_step_s"] * gait["servo_control_cycle"]
+    per_period = walk["command"]["advance_per_period"]["x_move_amplitude"] * float(prm["x_move_amplitude"])
     rb = Rosbridge("127.0.0.1", port)
     try:
         r0 = motion.readings(sim_port, "ainex")["base"]
@@ -714,10 +718,10 @@ def ainex_walk(port, sim_port):
         dx, dy = r1["pos"][0] - r0["pos"][0], r1["pos"][1] - r0["pos"][1]
         fwd = dx * math.cos(yaw0) + dy * math.sin(yaw0)
         drift = motion.tol("ainex", "heading drift")["absolute"]
-        nominal = float(prm["x_move_amplitude"]) * periods
+        nominal = per_period * periods
         if not (fwd > 0 and motion.within(fwd, nominal, motion.tol("ainex", "walk displacement"))):
             out.append(f"walk: forward displacement {fwd:.3f} m over {periods} gait periods, "
-                       f"nominal {nominal:.3f} m (x_move_amplitude per period)")
+                       f"nominal {nominal:.3f} m ({per_period:.4f} m per period)")
         if abs(motion.wrap(yaw1 - yaw0)) > drift:
             out.append(f"walk: heading drift {yaw1 - yaw0:.3f} rad")
         if abs(r1["pos"][2] - r0["pos"][2]) > 0.03:
