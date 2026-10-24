@@ -165,9 +165,11 @@ ET.SubElement(ET.SubElement(dcls, "default", {"class": "visual"}), "geom",
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "collision"}), "geom",
               type="mesh", group="3", contype="1", conaffinity="1", density="0",
               rgba="0.8 0.2 0.2 0.4")
+# finger contact stiff against the gripper's force (import.md, adaptation A1)
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "finger"}), "geom",
               type="mesh", group="3", contype="1", conaffinity="1", density="0", condim="4",
-              friction="1 0.005 0.0001", rgba="0.2 0.5 0.9 0.4")
+              friction="1 0.005 0.0001", solref="0.004 1", solimp="0.95 0.99 0.001", priority="1",
+              rgba="0.2 0.5 0.9 0.4")
 
 asset = ET.SubElement(root, "asset")
 world = ET.SubElement(root, "worldbody")

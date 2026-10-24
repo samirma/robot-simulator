@@ -130,7 +130,9 @@ parts are expressed in `gripper_end` with the gripper closed, so each is placed 
 body by the inverse of the finger joint's origin: at joint position 0 it sits where it is in
 `gripper_end`, and it moves with its finger (checked, see "Verification"). Class `finger`:
 group 3, `condim 4` (torsional friction, so a pinched object does not spin about the grasp
-axis), friction `1 0.005 0.0001` (an estimate, below).
+axis), friction `1 0.005 0.0001` (an estimate, below), and a contact stiff against the gripper's
+force, `solref 0.004 1`, `solimp 0.95 0.99 0.001`, with `priority 1` so that it, not the grasped
+object's, governs the pair (an estimate, below).
 
 **A2 — The coupled rack-and-pinion gripper, one actuator in motor rad.** The real gripper is one
 RS-00 motor (SDK joint `gripper`, CAN id 0x07,
@@ -394,6 +396,7 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
 | Finger damping 31250 N·s/m | finger `damping` | source kd through the estimated pinion radius |
 | Finger contact geometry | Seeed's ten MuJoCo parts | manufacturer (A1) |
 | Finger contact friction, condim 4 | `1 0.005 0.0001` | **estimate** (below) |
+| Finger contact stiffness | `solref 0.004 1`, `solimp 0.95 0.99 0.001`, `priority 1` | **estimate** (below) |
 | Link contact | convex hulls of the URDF collision meshes, MuJoCo default contact parameters; self-collision except Seeed's excluded body pairs (A4) | URDF meshes; the hull is MuJoCo's approximation; the excluded pairs manufacturer (Seeed's MuJoCo scene) |
 | Rotor inertia (armature), joint friction | none | missing in the pinned sources; **estimate** 0 |
 | Simulated motors: power-off damping, holding before enable, PP / CSP / velocity profiles, unstated power-up values, faults, readings, 250 Hz bus sampling | the simulator's drop-in `motorbridge` | **estimate** (below); RobStride ranges and stated parameter defaults from motorbridge (source) |
@@ -424,6 +427,14 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
   `condim 4`. The fingers are printed ABS
   ([BOM L58](https://github.com/Seeed-Projects/reBot-DevArm/blob/0dfb49b85bc146eb3741f414be9dd2b1662345e8/hardware/reBot_B601_RS/README.md#L58));
   no source gives their friction against grasped objects.
+* **Finger contact stiffness** `solref 0.004 1`, `solimp 0.95 0.99 0.001`, `priority 1`: the
+  gripper squeezes with up to 500 N per finger (A2), and each step of its position loop pushes
+  briefly with tens of newtons. MuJoCo's default contact (time constant 0.02 s, scaled by the
+  effective mass of the pair, which a 0.1 kg object sets) lets the pads sink centimetres into an
+  object at such forces, and the object squeezes out of the jaws instead of being held. The real
+  pads are rigid printed ABS (above). The time constant is twice the 2 ms step, the stiffest MuJoCo
+  integrates stably; `priority 1` keeps the object's own contact settings from softening the pair
+  (with the object's impedance 0.998 instead, the grasp is lost again). No source gives a figure.
 * **Rack coupling** `solref 0.005 1` of the equality `gripper_rack`: a numerical value for a stiff
   coupling; the real racks are rigidly geared.
 * **Armature and friction loss: none.** The pinned sources give no rotor inertia and no gear or
@@ -561,6 +572,13 @@ pinned source fixes is estimated:
   forward and down along `gripper_end`'s x axis and sees both fingertips with the gripper open
   (finger joints 0.04 m), the plane filling the rest of the frame; `camera_color_optical_frame` is at
   (0.1930, 0.0091, 0.3254) m in the base frame, 640x360, `fovy` 56.19°.
+* Grasp (ithor:1 with its own solver options, the engine's apple and egg, MuJoCo 3.5.0): the
+  object held weightless between the open pads, centred or 5-6 mm off along the approach and the
+  pad height, the gripper closed at full torque (`ctrl` 0.15) or in 0.05 rad steps to contact and
+  a 0.01 rad squeeze, then the object's weight restored and `joint1` swung 0.8 rad and back: held,
+  within 1 mm of where the jaws closed on it, in 7 of 8 cases (the apple 6 mm deep and 6 mm high is lost
+  under the steps, held at full torque). With MuJoCo's default finger contact the apple squeezed
+  out of the jaws at the first contact in every case.
 * `robots_specs/tests` (`test_models_load_in_mujoco`, `test_model_conventions`,
   `test_model_settles_on_a_floor`, `test_derived_model_is_reproducible`) pass.
 
