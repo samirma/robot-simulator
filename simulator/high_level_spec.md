@@ -72,7 +72,11 @@ bare `setup` suffices for them.
 
 * **MolmoSpaces** (the default engine) — MuJoCo with iTHOR and ProcTHOR houses: scene
   sources `ithor` and `procthor`, default scene `ithor:1`. Scenes install on demand, so a
-  bare `setup` suffices for `--scene ithor:1`.
+  bare `setup` suffices for `--scene ithor:1`. Every hinge and slide joint of a house that
+  has no friction gets MolmoSpaces housegen's default frictionloss (0.5): its exporter gives
+  doorway leaves none, and a leaf whose hinge axis is tilted by microradians otherwise
+  swings shut under gravity. Joints with their own friction (all of `ithor:1`'s) are
+  unchanged.
 * **RoboCasa** — MuJoCo with RoboCasa kitchens, a **scene provider only**: no robosuite
   robot, controller or observation stack enters the model. Scene source `robocasa`, whose
   scene id is `<layout>-<style>`; default scene `robocasa:1-1`. Its fixtures stand where

@@ -295,12 +295,29 @@ def resolve_molmospaces(source: str, sid: str) -> str:
     return out.stdout.decode().strip().splitlines()[-1]
 
 
+#: MolmoSpaces housegen's default joint frictionloss (housegen/utils.py JOINT_DEFAULT_FRICTIONLOSS); its
+#: exporter gives doorway leaves none, so a hinge tilted by a few microradians swings shut under gravity
+SCENE_JOINT_FRICTIONLOSS = 0.5
+
+
+def hold_articulations(spec) -> None:
+    """Every hinge and slide joint of the scene without frictionloss gets housegen's default, so an
+    articulated part (door leaf, drawer, lid) stays where the house put it until something pushes it.
+    Joints with their own frictionloss are unchanged; robots are attached later and never touched."""
+    import mujoco
+
+    for j in spec.joints:
+        if j.type in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE) and j.frictionloss == 0.0:
+            j.frictionloss = SCENE_JOINT_FRICTIONLOSS
+
+
 def load_molmospaces(source: str, sid: str):
     import mujoco
 
     check_molmospaces_id(source, sid)
     xml = resolve_molmospaces(source, sid)
     spec = mujoco.MjSpec.from_file(xml)
+    hold_articulations(spec)
     return spec, xml
 
 

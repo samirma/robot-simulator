@@ -52,3 +52,25 @@ def test_test_scene_is_one_mjcf_with_a_worktop():
 def test_help_lists_sources_and_default():
     assert "ithor:<n>" in scenes.help_text("molmospaces")
     assert "default: robocasa:1-1" in scenes.help_text("robocasa")
+
+
+def test_frictionless_scene_hinges_and_slides_are_held():
+    """A door leaf whose hinge axis is tilted by microradians stays put: frictionless hinge and slide
+    joints get housegen's default frictionloss, joints with their own friction keep it."""
+    spec = mujoco.MjSpec.from_string("""
+    <mujoco><worldbody>
+      <body name="leaf" pos="0 0 1"><joint name="hinge" type="hinge" axis="0 0.000006 1" damping="0.1"/>
+        <geom type="box" size="0.5 0.02 1" pos="0.5 0 0" mass="70"/></body>
+      <body name="drawer" pos="2 0 1"><joint name="slide" type="slide" axis="1 0 0" frictionloss="1.2"/>
+        <geom type="box" size="0.2 0.2 0.1" mass="2"/></body>
+      <body name="box" pos="4 0 1"><freejoint/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body>
+    </worldbody></mujoco>""")
+    scenes.hold_articulations(spec)
+    by = {j.name: j for j in spec.joints}
+    assert by["hinge"].frictionloss == scenes.SCENE_JOINT_FRICTIONLOSS
+    assert by["slide"].frictionloss == 1.2
+    m = spec.compile()
+    d = mujoco.MjData(m)
+    for _ in range(int(30 / m.opt.timestep)):
+        mujoco.mj_step(m, d)
+    assert abs(d.qpos[m.jnt_qposadr[m.joint("hinge").id]]) < 1e-4
