@@ -68,12 +68,12 @@
       <geom class="visual" mesh="base_link" material="rs_base_black" />
       <geom class="collision" mesh="base_link" />
       <body name="link1" pos="-0.00034283 -0.00098683 0.075" gravcomp="1">
-        <joint name="joint1" type="hinge" axis="0 0 -1" range="-2.8 2.8" damping="3" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
+        <joint name="joint1" type="hinge" axis="0 0 -1" range="-2.8 2.8" damping="3" armature="0.012" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
         <inertial pos="0.00817652280320541 0.00122584211922395 0.0331419658967293" mass="0.4655" fullinertia="0.00025207 0.00015464 0.00023416 0.00000000 -0.00002832 0.00000000" />
         <geom class="visual" mesh="link1" material="rs_anodized_silver" />
         <geom class="collision" mesh="link1" />
         <body name="link2" pos="0.020343 0.027237 0.07" quat="0.707105482511 -0.707108079859 0 0" gravcomp="1">
-          <joint name="joint2" type="hinge" axis="0 0 1" range="0 3.14" damping="10" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
+          <joint name="joint2" type="hinge" axis="0 0 1" range="0 3.14" damping="10" armature="0.012" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
           <inertial pos="-0.117864812717456 -0.00342226413942967 -0.0271551938501484" mass="1.552" fullinertia="0.00073374 0.01255987 0.01281387 -0.00000043 0.00000851 0.00000128" />
           <geom class="visual" mesh="motor_2_3" material="rs_motor_black" />
           <geom class="visual" mesh="cnc2" material="rs_anodized_silver" />
@@ -81,7 +81,7 @@
           <geom class="visual" mesh="pla2_green" material="rs_seeed_green" />
           <geom class="collision" mesh="link2" />
           <body name="link3" pos="-0.236 0 0" gravcomp="1">
-            <joint name="joint3" type="hinge" axis="0 0 -1" range="0 3.14" damping="10" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
+            <joint name="joint3" type="hinge" axis="0 0 -1" range="0 3.14" damping="10" armature="0.012" actuatorfrcrange="-36 36" actuatorgravcomp="true" />
             <inertial pos="0.103427154487799 -0.0664137912104635 -0.0271068687716704" mass="1.252" fullinertia="0.00046807 0.00632695 0.00648221 -0.00003456 -0.00004260 0.00000006" />
             <geom class="visual" mesh="cnc3" material="rs_anodized_silver" />
             <geom class="visual" mesh="motor_4" material="rs_motor_black" />
@@ -91,20 +91,20 @@
             <geom class="visual" mesh="pla3_green" material="rs_seeed_green" />
             <geom class="collision" mesh="link3" />
             <body name="link4" pos="0.228 -0.072746 0.0045" gravcomp="1">
-              <joint name="joint4" type="hinge" axis="0 0 -1" range="-1.57 1.57" damping="5" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
+              <joint name="joint4" type="hinge" axis="0 0 -1" range="-1.57 1.57" damping="5" armature="0.001" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
               <inertial pos="0.0475544540775559 -0.0441113470158517 -0.0314111924918381" mass="0.46" fullinertia="0.00045986 0.00075258 0.00066742 0.00024219 -0.0 -0.0" />
               <geom class="visual" mesh="motor_5" material="rs_motor_black" />
               <geom class="visual" mesh="cnc4" material="rs_anodized_silver" />
               <geom class="collision" mesh="link4" />
               <body name="link5" pos="0.087 -0.048 -0.03075" quat="0.707105482511 -0.707108079859 0 0" gravcomp="1">
-                <joint name="joint5" type="hinge" axis="0 0 -1" range="-1.57 1.57" damping="4" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
+                <joint name="joint5" type="hinge" axis="0 0 -1" range="-1.57 1.57" damping="4" armature="0.001" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
                 <inertial pos="0.0114400622356175 4.7907739316217E-06 0.0380487481818926" mass="0.20120457182895" fullinertia="7.34238025911107E-05 5.5153884237714E-05 5.29920095811017E-05 1.35700947009798E-08 -8.58146433770359E-07 -1.32742144977931E-08" />
                 <geom class="visual" mesh="motor_6" material="rs_motor_black" />
                 <geom class="visual" mesh="cnc5" material="rs_anodized_silver" />
                 <geom class="visual" mesh="pla5_green" material="rs_seeed_green" />
                 <geom class="collision" mesh="link5" />
                 <body name="link6" pos="0.0365 0 0.048" quat="0.707105482511 0 0.707108079859 0" gravcomp="1">
-                  <joint name="joint6" type="hinge" axis="0 0 -1" range="-3.14 3.14" damping="4" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
+                  <joint name="joint6" type="hinge" axis="0 0 -1" range="-3.14 3.14" damping="4" armature="0.001" actuatorfrcrange="-14 14" actuatorgravcomp="true" />
                   <inertial pos="1.80196022567525E-05 2.48334592051007E-08 0.00434805764057547" mass="0.1" fullinertia="4.42273835852359E-06 4.37185522080034E-06 8.54299378942051E-06 3.16758463739482E-12 1.51852818442002E-10 -2.21864017603015E-12" />
                   <geom class="visual" mesh="link6" material="rs_motor_black" />
                   <geom class="collision" mesh="link6" />
@@ -161,7 +161,7 @@
     <exclude body1="gripper_left" body2="gripper_right" />
   </contact>
   <tendon>
-    <fixed name="gripper">
+    <fixed name="gripper" armature="0.001">
       <joint joint="gripper_joint1" coef="62.5" />
       <joint joint="gripper_joint2" coef="62.5" />
     </fixed>

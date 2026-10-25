@@ -18,6 +18,11 @@ MUJOCO_COLLISION = "description/RS/meshes/mujoco_collision/"
 # mit_kp / mit_kd, equal to the SDK's rebotarm_rs.yaml joints[].MIT); import.md, "Actuation"
 MIT_KP = {"joint1": 50.0, "joint2": 150.0, "joint3": 150.0, "joint4": 50.0, "joint5": 50.0, "joint6": 50.0}
 MIT_KD = {"joint1": 3.0, "joint2": 10.0, "joint3": 10.0, "joint4": 5.0, "joint5": 4.0, "joint6": 4.0}
+# --- motor inertia: RobStride's "低速端等效惯量 Moment Inertia", the motor's inertia seen at its
+# output shaft, kg m^2 (RS series specification, Robstride 00 and 06); import.md, "Rotor inertia"
+MOTOR = {"joint1": "RS-06", "joint2": "RS-06", "joint3": "RS-06",
+         "joint4": "RS-00", "joint5": "RS-00", "joint6": "RS-00", "gripper": "RS-00"}
+MOTOR_INERTIA = {"RS-06": 0.012, "RS-00": 0.001}
 
 # --- gripper: one RS-00 motor (SDK joint "gripper") turning one pinion between two racks
 GRIPPER = "gripper"            # actuator and tendon name: the SDK's gripper joint
@@ -232,6 +237,7 @@ def fill_link(body, lname):
                 "name": name, "type": "hinge", "axis": j.find("axis").get("xyz"),
                 "range": f"{lim.get('lower')} {lim.get('upper')}",
                 "damping": fmt([MIT_KD[name]]),
+                "armature": fmt([MOTOR_INERTIA[MOTOR[name]]]),
                 "actuatorfrcrange": f"-{lim.get('effort')} {lim.get('effort')}",
                 "actuatorgravcomp": "true"})
             ARM.append((name, lim))
@@ -269,8 +275,10 @@ contact = ET.SubElement(root, "contact")
 for b1, b2 in SELF_COLLISION_EXCLUDE:
     ET.SubElement(contact, "exclude", body1=b1, body2=b2)
 
-# rack and pinion: both fingers move together; tendon length = motor angle in command units
-tendon = ET.SubElement(ET.SubElement(root, "tendon"), "fixed", name=GRIPPER)
+# rack and pinion: both fingers move together; tendon length = motor angle in command units, so
+# the motor's output inertia is the tendon's armature (per command unit squared)
+tendon = ET.SubElement(ET.SubElement(root, "tendon"), "fixed", name=GRIPPER,
+                       armature=fmt([MOTOR_INERTIA[MOTOR[GRIPPER]] * GRIPPER_UNIT_RAD ** 2]))
 coef = 1.0 / (2 * PINION_R * GRIPPER_UNIT_RAD)
 for jn in FINGERS:
     ET.SubElement(tendon, "joint", joint=jn, coef=fmt([coef]))

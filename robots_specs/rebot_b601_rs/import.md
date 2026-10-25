@@ -27,6 +27,7 @@ ROS 2 interface. No figure here was measured on a real robot.
 | The D405 driver: node, topics, frames, transforms, parameters | <https://github.com/IntelRealSense/realsense-ros>, `realsense2_camera/` (4.58.4) and `realsense2_description/urdf/_d405.urdf.xacro`; the guide's fork `xiehuangbao888/realsense-ros` is the same commit | `9a11121700cb4780e273e34141f6402fe184321d` |
 | The D405's field of view (87° × 58°) and ideal range (7 to 50 cm) | Intel's product page `https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html`, as the Wayback Machine's raw copy <https://web.archive.org/web/20250612115714id_/https://store.intelrealsense.com/buy-intel-realsense-depth-camera-d405.html> (`ros2.yml` source `intel_d405_store`, sha256 `082f0ab3…191dd6`) | snapshot `20250612115714` (retrieved 2026-10-14) |
 | RobStride RS-06 / RS-00 position, velocity and torque ranges; RobStride parameter table with its stated defaults | <https://github.com/motorbridge/motorbridge> (v0.5.6), `motor_vendors/robstride/src/motor.rs`, `motor_vendors/robstride/src/registers.rs` | `c652ce420e7da1008fa1864cc7f47d7d7c57fdb6` |
+| RobStride RS-00 and RS-06 inertia at the output shaft ("低速端等效惯量 Moment Inertia": Robstride 00 0.001 kg·m², Robstride 06 0.012 kg·m²) | <https://github.com/RobStride/Product_Information>, `灵足时代RS系列产品规格介绍(2026.010.09).pdf` (RobStride's RS series specification) | `667444b6d1f9fabe01b87765ee73abd29d54e71b` |
 
 reBot-DevArm's `Rebot_Arm_description/RS/urdf/ReBot_Arm_RS.urdf` equals the boot's copy apart from
 its `../meshes/` mesh URIs, and its 42 RS meshes are the same git blobs as the boot's (checked
@@ -155,6 +156,9 @@ The URDF models the fingers as two independent prismatic joints and has no `<mim
 * gives each finger slide the gripper's MIT kd 4 N·m·s/rad as seen through the pinion,
   `damping` = kd / (2 r²) = 31250 N·s/m (both racks share the pinion: kd·θ̇² = c·(ẋ₁² + ẋ₂²)
   with ẋ = r·θ̇);
+* gives the tendon the RS-00's inertia at its output shaft, `armature` 0.001 kg·m² (the
+  tendon's length is the motor angle): what a closing finger carries, 0.001 / r² = 15.6 kg at
+  the fingers, where each finger's own mass is 0.075 kg;
 * keeps the URDF finger `effort` 500 as each finger joint's `actuatorfrcrange` (N). Through the
   pinion that caps the grip at a motor-equivalent 2 r · 500 N = 8 N·m, below the RS-00's
   14 N·m (875 N per finger); ros2.yml records the URDF value as having no motor counterpart.
@@ -398,7 +402,8 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
 | Finger contact friction, condim 4 | `1 0.005 0.0001` | **estimate** (below) |
 | Finger contact stiffness | `solref 0.004 1`, `solimp 0.95 0.99 0.001`, `priority 1` | **estimate** (below) |
 | Link contact | convex hulls of the URDF collision meshes, MuJoCo default contact parameters; self-collision except Seeed's excluded body pairs (A4) | URDF meshes; the hull is MuJoCo's approximation; the excluded pairs manufacturer (Seeed's MuJoCo scene) |
-| Rotor inertia (armature), joint friction | none | missing in the pinned sources; **estimate** 0 |
+| Rotor inertia (armature) | joint1–joint3 0.012 kg·m², joint4–joint6 0.001 kg·m², the gripper tendon 0.001 kg·m² | manufacturer: RobStride's RS series specification, the RS-06's and RS-00's inertia at the output shaft |
+| Joint friction | none | missing in the pinned sources; **estimate** 0 |
 | Simulated motors: power-off damping, holding before enable, PP / CSP / velocity profiles, unstated power-up values, faults, readings, 250 Hz bus sampling | the simulator's drop-in `motorbridge` | **estimate** (below); RobStride ranges and stated parameter defaults from motorbridge (source) |
 | Payload 2.5 kg, reach 754 mm, repeatability < 0.2 mm | not model parameters | manufacturer ([`README.md` L153-L157](https://github.com/Seeed-Projects/reBot-DevArm/blob/0dfb49b85bc146eb3741f414be9dd2b1662345e8/README.md#L153-L157)); the repeatability is `ros2.yml`'s end-effector tolerance |
 | Wrist camera mount on `gripper_end`: xyz −0.10873 0.00908 0.10761 m, rpy 0.003575 0.537753 −0.006233 rad (camera_link) | `<camera>` pose | source: the community package's mount (one unit's hand-eye result), composed (A7, "Wrist camera") |
@@ -437,8 +442,8 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
   (with the object's impedance 0.998 instead, the grasp is lost again). No source gives a figure.
 * **Rack coupling** `solref 0.005 1` of the equality `gripper_rack`: a numerical value for a stiff
   coupling; the real racks are rigidly geared.
-* **Armature and friction loss: none.** The pinned sources give no rotor inertia and no gear or
-  bearing friction for the RS-06 and RS-00; the model takes them as zero.
+* **Friction loss: none.** The pinned sources give no gear or bearing friction for the RS-06 and
+  RS-00; the model takes it as zero.
 * **Link contact parameters**: MuJoCo's defaults; the sources give none.
 * **Wrist camera intrinsics and depth-to-colour extrinsic**: on the robot CameraInfo carries the
   unit's factory calibration, read from the device at run time (`base_realsense_node.cpp`
@@ -572,6 +577,11 @@ pinned source fixes is estimated:
   forward and down along `gripper_end`'s x axis and sees both fingertips with the gripper open
   (finger joints 0.04 m), the plane filling the rest of the frame; `camera_color_optical_frame` is at
   (0.1930, 0.0091, 0.3254) m in the base frame, 640x360, `fovy` 56.19°.
+* One pad closing on the engine's egg (ithor:1, the egg held weightless between the open jaws,
+  2 mm from one pad, the gripper closed in 0.05 rad steps): the egg's peak speed is 0.004 m/s
+  with the motors' inertia and 2.43 m/s without it. Without it a finger is its own 0.075 kg
+  slowed only by its damping, which MuJoCo's contact solver does not see, so a step drove the
+  pad into the egg with 240 N within one 2 ms step.
 * Grasp (ithor:1 with its own solver options, the engine's apple and egg, MuJoCo 3.5.0): the
   object held weightless between the open pads, centred or 5-6 mm off along the approach and the
   pad height, the gripper closed at full torque (`ctrl` 0.15) or in 0.05 rad steps to contact and
@@ -585,7 +595,7 @@ pinned source fixes is estimated:
 ## Open items
 
 * Not measured on a real B601-RS: the command watchdogs (derived from source, `ros2.yml`), the
-  finger travel per motor rad, the grip force, joint friction and rotor inertia.
+  finger travel per motor rad, the grip force and joint friction.
 * About 0.7 kg separates Seeed's stated weight from the URDF masses, and no pinned source explains
   it. The real arm's feed-forward also uses the URDF masses, so on the robot any gravity the URDF
   misses is left to the MIT loop (a static error of residual torque / kp); the model, compensating
