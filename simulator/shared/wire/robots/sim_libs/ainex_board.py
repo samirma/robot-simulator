@@ -34,11 +34,11 @@ to the simulation:
 * the IMU reports from the IMU site at 200 Hz (estimate: the firmware's report rate is in
   no pinned source; the record takes the node's 100 Hz loop cap as the published rate, so
   the board reports faster than the loop polls and every cycle finds the newest sample):
-  acceleration in g, as the raw reading the vendor's accelerometer calibration maps to the
-  simulated acceleration a (imu_calib's calib_file, imu_calib.yaml: /imu_corrected = SM raw -
-  bias in m/s^2, so raw = SM^-1 (a + bias); fed a itself, /imu_corrected read |a| 9.63 m/s^2
-  at rest, and imu_complementary_filter, which re-estimates its gyro bias only while |a| is
-  within 0.1 of 9.81, kept whatever bias it had absorbed during a walk), rates in deg/s (the turn of the IMU site since the sample the node last
+  acceleration in g, the raw reading of the robot's accelerometer as Hiwonder measured it
+  (ros.yml sensors.imus[].accel_calibration, imu_calib.yaml: /imu_corrected = SM raw - bias in
+  m/s^2, so the unit reads raw = SM^-1 (a + bias) for the simulated acceleration a, not a
+  itself; a reading of a made /imu_corrected 9.63 m/s^2 at rest, which the calibrated unit
+  never reads), rates in deg/s (the turn of the IMU site since the sample the node last
   took, over the simulated time between them, times the pace of the simulation: a real gyro
   integrates between reads, and the node integrates its rates over wall time; an instantaneous
   rate sampled from a walking body's impacts lost or added up to 10 deg in a 0.25 m step), and
@@ -109,9 +109,6 @@ SERVO_CONFIG = {"offset": 0, "angle_limit": SERVO_RANGE, "vin_limit": (4500, 145
 MAG_FIELD_T = tuple(1e-4 * g for g in common.MAG_FIELD_WORLD)
 #: the vendor's magnetometer calibration (mag_calib.yaml): mag = A raw + b, a 4x4 matrix
 CALIBRATION = "/ros_robot_controller/calibration"
-#: the file of the vendor's accelerometer calibration, applied by /imu_calib (imu_calib.yaml:
-#: corrected = SM raw - bias, m/s^2)
-ACCEL_CALIB_FILE = "/imu_calib/calib_file"
 
 
 def joint_directions(iface: dict) -> dict:
@@ -160,7 +157,8 @@ class Board(Outputs):
 
         self.enable_recv = False
         ctl = rospy.get_param("/ainex_controller/controllers", {})
-        directions = joint_directions(common.interface())
+        iface = common.interface()
+        directions = joint_directions(iface)
         # Each servo by its key, the id servo_controller.yaml gives it: (joint, init pulse,
         # ticks per URDF rad with sign), and what it keeps -- the id it answers to now, its
         # torque, and the configuration the SDK writes (module docstring).
@@ -183,14 +181,13 @@ class Board(Outputs):
             self.mag_inv, self.mag_b = np.linalg.inv(m[:3, :3]), m[:3, 3]
         else:
             self.mag_inv, self.mag_b = np.eye(3) * 1e6, np.zeros(3)
-        # the raw reading the vendor's accelerometer calibration maps to the acceleration:
-        # raw = SM^-1 (a + bias); with no calibration, the acceleration itself
-        path = rospy.get_param(ACCEL_CALIB_FILE, None)
-        if path and Path(path).is_file():
-            with open(path) as fh:
-                c = common.yaml.safe_load(fh)
-            self.acc_inv = np.linalg.inv(np.array(c["SM"], float).reshape(3, 3))
-            self.acc_bias = np.array(c["bias"], float)
+        # the accelerometer's raw reading, as the record's measured calibration gives it:
+        # raw = SM^-1 (a + bias); a unit the record gives none for reads a itself
+        cal = next((r["accel_calibration"] for r in (iface.get("sensors") or {}).get("imus") or []
+                    if r.get("accel_calibration")), None)
+        if cal is not None:
+            self.acc_inv = np.linalg.inv(np.array(cal["SM"], float).reshape(3, 3))
+            self.acc_bias = np.array(cal["bias"], float)
         else:
             self.acc_inv, self.acc_bias = np.eye(3), np.zeros(3)
         self.link = common.SimLink()

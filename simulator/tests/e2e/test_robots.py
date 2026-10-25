@@ -1902,30 +1902,42 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
 
 
 def imu_problems(rb, sim_port, rid, imu) -> list:
-    """At rest, the IMU's mean specific force over a second is gravity in the IMU site's
-    frame, and an orientation it publishes tilts the same way. Where the boot calibrates the
-    raw reading (`corrected_topic`: the AiNex's imu_calib), the raw reading is what that
-    calibration maps to the specific force, so the corrected output is judged."""
-    topic = imu.get("corrected_topic") or imu["topic"]
-    msgs = []
-    rb.subscribe(topic, lambda m: msgs.append(m["msg"]))
-    time.sleep(1.0)
-    rb.unsubscribe(topic)
-    if not msgs:
-        return [f"{topic}: no message"]
+    """At rest, the IMU's mean specific force over a second is what the real unit reads:
+    gravity in the IMU site's frame or, where the record gives the unit's measured
+    calibration (`accel_calibration`: corrected = SM raw - bias), SM^-1 (gravity + bias), with
+    its corrected output (`corrected_topic`) gravity; an orientation it publishes tilts as the
+    site does."""
+    def mean_accel(topic):
+        msgs = []
+        rb.subscribe(topic, lambda m: msgs.append(m["msg"]))
+        time.sleep(1.0)
+        rb.unsubscribe(topic)
+        if not msgs:
+            return None, None
+        return np.mean([[m["linear_acceleration"][k] for k in "xyz"] for m in msgs], axis=0), msgs[-1]
+
     site = motion.readings(sim_port, rid)["sites"][imu["frame_id"].lstrip("/")]
-    want = _quat_mat(*site["quat"]).T @ np.array([0.0, 0.0, G])
-    acc = np.mean([[m["linear_acceleration"][k] for k in "xyz"] for m in msgs], axis=0)
+    gravity = _quat_mat(*site["quat"]).T @ np.array([0.0, 0.0, G])
+    cal = imu.get("accel_calibration")
+    checks = [(imu["topic"], gravity if cal is None else np.linalg.solve(
+        np.array(cal["SM"], float).reshape(3, 3), gravity + np.array(cal["bias"], float)))]
+    if cal is not None and imu.get("corrected_topic"):
+        checks.append((imu["corrected_topic"], gravity))
     out = []
-    if np.linalg.norm(acc - want) > 0.2:
-        out.append(f"{topic}: specific force {acc.round(3).tolist()} at rest, gravity in its "
-                   f"frame is {want.round(3).tolist()}")
-    q = msgs[-1]["orientation"]
-    if math.sqrt(sum(q[k] ** 2 for k in "xyzw")) > 0.5:   # all zero: no orientation
-        up = _quat_mat(q["w"], q["x"], q["y"], q["z"]).T @ np.array([0.0, 0.0, 1.0])
-        tilt = math.acos(max(-1.0, min(1.0, float(up @ want) / G)))
-        if tilt > 0.05:
-            out.append(f"{topic}: orientation tilted {tilt:.3f} rad from the simulated one")
+    for topic, want in checks:
+        acc, last = mean_accel(topic)
+        if acc is None:
+            out.append(f"{topic}: no message")
+            continue
+        if np.linalg.norm(acc - want) > 0.2:
+            out.append(f"{topic}: specific force {acc.round(3).tolist()} at rest, the real unit "
+                       f"reads {want.round(3).tolist()}")
+        q = last["orientation"]
+        if math.sqrt(sum(q[k] ** 2 for k in "xyzw")) > 0.5:   # all zero: no orientation
+            up = _quat_mat(q["w"], q["x"], q["y"], q["z"]).T @ np.array([0.0, 0.0, 1.0])
+            tilt = math.acos(max(-1.0, min(1.0, float(up @ gravity) / G)))
+            if tilt > 0.05:
+                out.append(f"{topic}: orientation tilted {tilt:.3f} rad from the simulated one")
     return out
 
 

@@ -31,7 +31,7 @@ def _servo_controllers():
             for j, (sid, init, sign) in doc["servos"].items()}
 
 
-def _board(monkeypatch, controllers=None, extra_params=None):
+def _board(monkeypatch, controllers=None):
     import common
 
     monkeypatch.setenv("RSIM_ROBOT", "ainex")
@@ -46,8 +46,7 @@ def _board(monkeypatch, controllers=None, extra_params=None):
     # record's) magnetometer calibration
     params = {"/ainex_controller/controllers": controllers,
               "/ros_robot_controller/calibration": common.param(
-                  common.interface(), "/ros_robot_controller/calibration"),
-              **(extra_params or {})}
+                  common.interface(), "/ros_robot_controller/calibration")}
 
     class Link:
         """The simulation, as far as the board talks to it: what it was sent, in order."""
@@ -88,6 +87,8 @@ def _head(monkeypatch):
 
 
 def test_imu_report_is_a_queue_of_one(monkeypatch):
+    import numpy as np
+
     ainex_board, board = _board(monkeypatch)
     board.enable_reception(True)
 
@@ -99,43 +100,46 @@ def test_imu_report_is_a_queue_of_one(monkeypatch):
     board._on_state(state(1.0 * ainex_board.GRAVITY), b"")
     board._on_state(state(2.0 * ainex_board.GRAVITY), b"")
     first = board.get_imu()
-    assert first is not None and abs(first[0] - 2.0) < 1e-9   # the newer sample
+    newer = board.acc_inv @ (np.array([2.0, 0.0, 1.0]) * ainex_board.GRAVITY + board.acc_bias)
+    assert first is not None and abs(first[0] - newer[0] / ainex_board.GRAVITY) < 1e-9   # the newer sample
     assert board.get_imu() is None                              # nothing older is left
 
 
-#: imu_calib.yaml at the pinned Hiwonder/ainex revision (src/ainex_calibration/config), the
-#: accelerometer calibration /imu_calib applies: corrected = SM raw - bias, m/s^2
-IMU_CALIB = {"SM": [1.004811881631405, 0.005598202036732836, -0.004483863049147996,
-                    -0.02164561883441042, 0.9990390056104881, 0.05252327041692323,
-                    -0.01057121624399493, -0.04241740866065351, 1.000121897589685],
-             "bias": [0.5600219843015065, 0.2545693087491484, -0.1404977336419296]}
+def test_the_accelerometer_reads_as_the_measured_unit_does(monkeypatch):
+    """/ros_robot_controller/imu_raw is the board's raw reading (g x 9.80665 m/s^2) of the
+    robot's accelerometer as Hiwonder measured it (ros.yml sensors.imus[].accel_calibration,
+    imu_calib.yaml, which the boot's /imu_calib applies: /imu_corrected = SM raw - bias): the
+    board reports SM^-1 (a + bias) for the simulated acceleration a, so the corrected output
+    is a -- at rest |a| 9.81, where a reading of a itself made it 9.63."""
+    import copy
 
-
-def test_the_accelerometer_reads_what_the_calibration_maps_to_the_acceleration(monkeypatch, tmp_path):
-    """/ros_robot_controller/imu_raw is the board's raw reading (g x 9.80665 m/s^2) and
-    /imu_corrected = SM raw - bias with the boot's imu_calib.yaml: the board reports the raw
-    reading that maps to the simulated acceleration, so /imu_corrected reads |a| = 9.81 at
-    rest. Fed the acceleration itself it read 9.63, and imu_complementary_filter, which
-    re-estimates its gyro bias only while |a| is within 0.1 of 9.81, never re-estimated it."""
     import numpy as np
-    import yaml
 
-    calib = tmp_path / "imu_calib.yaml"
-    calib.write_text(yaml.safe_dump(IMU_CALIB))
-    ainex_board, board = _board(monkeypatch, extra_params={"/imu_calib/calib_file": str(calib)})
+    import common
+
+    ainex_board, board = _board(monkeypatch)
     board.enable_reception(True)
-    sm, bias = np.array(IMU_CALIB["SM"]).reshape(3, 3), np.array(IMU_CALIB["bias"])
-    for a in ([0.0, 9.80665 * 0.965, 9.80665 * 0.263], [1.5, -2.0, 9.0]):
+    cal = next(r["accel_calibration"] for r in common.interface()["sensors"]["imus"]
+               if r.get("accel_calibration"))
+    sm, bias = np.array(cal["SM"], float).reshape(3, 3), np.array(cal["bias"], float)
+
+    def read(a):
         board._on_state({"joints": {}, "imu": {"imu_link": {
             "accel": a, "gyro": [0.0, 0.0, 0.0], "quat": [1.0, 0.0, 0.0, 0.0]}}}, b"")
-        raw = np.array(board.get_imu()[:3]) * ainex_board.GRAVITY      # the node's m/s^2
+        return np.array(board.get_imu()[:3]) * ainex_board.GRAVITY      # the node's m/s^2
+
+    for a in ([0.0, 9.80665 * 0.965, 9.80665 * 0.263], [1.5, -2.0, 9.0]):
+        raw = read(a)
         assert np.allclose(sm @ raw - bias, a, atol=1e-9)               # imu_calib's correction
-    # with no calibration file the raw reading is the acceleration
-    ainex_board, board = _board(monkeypatch, extra_params={"/imu_calib/calib_file": str(tmp_path / "none")})
+        assert np.linalg.norm(raw - a) > 0.3                             # not the ideal reading
+    # a record that gives no calibration: the unit reads the acceleration itself
+    bare = copy.deepcopy(common.interface())
+    for r in bare["sensors"]["imus"]:
+        r.pop("accel_calibration", None)
+    monkeypatch.setattr(common, "interface", lambda robot=None: bare)
+    ainex_board, board = _board(monkeypatch)
     board.enable_reception(True)
-    board._on_state({"joints": {}, "imu": {"imu_link": {
-        "accel": [0.0, 0.0, 9.80665], "gyro": [0.0, 0.0, 0.0], "quat": [1.0, 0.0, 0.0, 0.0]}}}, b"")
-    assert np.allclose(board.get_imu()[:3], [0.0, 0.0, 1.0])
+    assert np.allclose(read([0.0, 0.0, 9.80665]), [0.0, 0.0, 9.80665])
 
 
 def test_the_magnetometer_reads_microtesla_that_the_calibration_maps_to_the_field(monkeypatch):

@@ -203,6 +203,22 @@ available.
 From the URDF `camera` joint (`ainex.urdf.xacro`), re-parented to `head_tilt_link` as in
 adaptation 5. The optical axis is the link's +x; the boot publishes no camera TF.
 
+### IMU accelerometer calibration
+
+The robot's accelerometer is not ideal, and Hiwonder measured it: `imu_calibration.launch` runs
+imu_calib's `do_calib` on `/ros_robot_controller/imu_raw`, 500 samples in each of six
+orientations, and writes `ainex_calibration/config/imu_calib.yaml`
+([`imu_calibration.launch#L10-L13`](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_calibration/launch/imu_calibration.launch#L10-L13)).
+The boot's `/imu_calib` applies it, `/imu_corrected` = SM·raw − bias in m/s²
+([`accel_calib.cpp#L212-L221`](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/imu_calib/src/accel_calib.cpp#L212-L221)),
+with SM close to the identity and bias (0.560, 0.255, −0.140) m/s². `ros.yml` records it as the
+board IMU's `accel_calibration` (source data, `imu_calib.yaml` at the pinned revision). The
+simulated board reads as that unit does: raw = SM⁻¹(a + bias) for the simulated acceleration
+a, about 0.6 m/s² off gravity at rest, so `/imu_corrected` is a, as on the robot. A board
+reporting a itself would make `/imu_corrected` read 9.63 m/s² at rest, which the measured unit
+does not. The file is one unit's measurement; another AiNex has its own errors and its own
+calibration.
+
 ## Estimates (not manufacturer data)
 
 Values no pinned source fixes: what the controller board reports at run time and how its

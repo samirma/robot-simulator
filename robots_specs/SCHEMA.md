@@ -279,7 +279,9 @@ groups are in no pinned source: the file of estimated groups and the playable ex
 * `imus[]`: `{id, topic, frame_id, rate, mount{...}, source, corrected_topic?, filtered_topic?}`
   (`corrected_topic`: the boot's output of the raw reading through the device's own
   calibration, when the boot calibrates it; `filtered_topic`: the boot's filtered IMU output,
-  when it has one).
+  when it has one); `accel_calibration?`: `{SM[9], bias[3], unit, basis, source, notes?}`, the
+  accelerometer's own calibration as the boot applies it, corrected = SM raw - bias (SM row
+  by row), so the raw reading of that unit at rest is SM^-1 (g + bias).
 
 ### `tolerances[]`
 

@@ -560,6 +560,12 @@ def validate(path: str | Path) -> list[str]:
             e.need(imu.get("topic") in topic_names, f"{w} topic {imu.get('topic')} not recorded")
             for k in ("corrected_topic", "filtered_topic"):
                 e.need(k not in imu or imu[k] in topic_names, f"{w} {k} {imu.get(k)} not recorded")
+            if "accel_calibration" in imu:
+                c = imu["accel_calibration"] or {}
+                e.need(isinstance(c.get("SM"), list) and len(c["SM"]) == 9 and all(map(_is_num, c["SM"]))
+                       and isinstance(c.get("bias"), list) and len(c["bias"]) == 3
+                       and all(map(_is_num, c["bias"])) and c.get("basis") in BASES and c.get("source"),
+                       f"{w}.accel_calibration needs SM (9 numbers), bias (3), basis and source")
             e.need(isinstance(imu.get("frame_id"), str) and imu["frame_id"], f"{w}.frame_id missing")
             e.need(_is_num(imu.get("rate")) and imu["rate"] > 0, f"{w}.rate must be Hz > 0")
             mount = imu.get("mount") or {}

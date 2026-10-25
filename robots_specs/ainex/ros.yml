@@ -1663,6 +1663,22 @@ sensors:
         rpy: [1.5707963267948966, 0.0, -1.5707963267948966]
         basis: source
       source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro
+      accel_calibration:
+        SM: [1.004811881631405, 0.005598202036732836, -0.004483863049147996, -0.02164561883441042, 0.9990390056104881, 0.05252327041692323, -0.01057121624399493, -0.04241740866065351, 1.000121897589685]
+        bias: [0.5600219843015065, 0.2545693087491484, -0.1404977336419296]
+        unit: m/s^2
+        basis: source
+        source:
+          - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_calibration/config/imu_calib.yaml
+          - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_calibration/launch/imu_calibration.launch#L10-L13
+          - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/third_party/imu_calib/src/accel_calib.cpp#L212-L221
+        notes: >-
+          The robot's accelerometer as Hiwonder measured it: imu_calibration.launch runs
+          imu_calib's do_calib on /ros_robot_controller/imu_raw (500 samples in each of six
+          orientations) and writes imu_calib.yaml, which the boot's /imu_calib applies,
+          corrected = SM raw - bias, publishing corrected_topic. The raw reading at rest is
+          therefore SM^-1 (g + bias) in the IMU frame, about 0.6 m/s^2 off gravity, and the
+          corrected one is gravity. It is one unit's measurement; another unit needs its own.
 
 tolerances:
   - figure: walk displacement over a timed straight walk
