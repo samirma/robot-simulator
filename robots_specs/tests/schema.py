@@ -558,6 +558,8 @@ def validate(path: str | Path) -> list[str]:
             w = f"{p}: sensors.imus[{i}]"
             e.need(isinstance(imu.get("id"), str) and imu["id"], f"{w}.id missing")
             e.need(imu.get("topic") in topic_names, f"{w} topic {imu.get('topic')} not recorded")
+            for k in ("corrected_topic", "filtered_topic"):
+                e.need(k not in imu or imu[k] in topic_names, f"{w} {k} {imu.get(k)} not recorded")
             e.need(isinstance(imu.get("frame_id"), str) and imu["frame_id"], f"{w}.frame_id missing")
             e.need(_is_num(imu.get("rate")) and imu["rate"] > 0, f"{w}.rate must be Hz > 0")
             mount = imu.get("mount") or {}

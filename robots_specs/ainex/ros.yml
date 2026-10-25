@@ -1653,6 +1653,7 @@ sensors:
   imus:
     - id: board_imu
       topic: /ros_robot_controller/imu_raw
+      corrected_topic: /imu_corrected
       filtered_topic: /imu
       frame_id: imu_link
       rate: 100

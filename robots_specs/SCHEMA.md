@@ -276,8 +276,10 @@ groups are in no pinned source: the file of estimated groups and the playable ex
   the value at a return and where there is none. Required where ydlidar_ros_driver
   publishes the scan (it always sizes `intensities` like `ranges`); without it a scan
   carries no intensities.
-* `imus[]`: `{id, topic, frame_id, rate, mount{...}, source, filtered_topic?}`
-  (`filtered_topic`: the boot's filtered IMU output, when it has one).
+* `imus[]`: `{id, topic, frame_id, rate, mount{...}, source, corrected_topic?, filtered_topic?}`
+  (`corrected_topic`: the boot's output of the raw reading through the device's own
+  calibration, when the boot calibrates it; `filtered_topic`: the boot's filtered IMU output,
+  when it has one).
 
 ### `tolerances[]`
 

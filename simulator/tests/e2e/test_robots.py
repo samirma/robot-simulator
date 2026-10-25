@@ -1903,8 +1903,10 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
 
 def imu_problems(rb, sim_port, rid, imu) -> list:
     """At rest, the IMU's mean specific force over a second is gravity in the IMU site's
-    frame, and an orientation it publishes tilts the same way."""
-    topic = imu["topic"]
+    frame, and an orientation it publishes tilts the same way. Where the boot calibrates the
+    raw reading (`corrected_topic`: the AiNex's imu_calib), the raw reading is what that
+    calibration maps to the specific force, so the corrected output is judged."""
+    topic = imu.get("corrected_topic") or imu["topic"]
     msgs = []
     rb.subscribe(topic, lambda m: msgs.append(m["msg"]))
     time.sleep(1.0)
