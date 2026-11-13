@@ -12,6 +12,7 @@ import registry
 import robot_model
 import scenes
 import worktop_objects
+import world as world_mod
 from world import Instance, World
 
 #: the worktop robot of the robot specification
@@ -315,6 +316,44 @@ def test_physics_loop_keeps_real_time():
         assert snap["version"] == w.version and snap["qpos"].shape == (w.model.nq,)
     finally:
         w.stop()
+
+
+@pytest.mark.skipif(world_mod.SLEEP is None, reason="this MuJoCo has no island sleeping")
+def test_resting_objects_sleep_and_robots_never_do():
+    """Resting islands sleep (world._sleep_at_rest): a loose box at rest falls asleep, while
+    a robot (actuated, so never allowed to sleep) stays awake and its commands act; a
+    sleeping object whose state is set wakes and falls, and a recompile wakes every tree."""
+    w, s = make_world(with_object=True)
+    inst = spawn(w, s, ARM, "worktop")
+    m, d = w.model, w.data
+    assert m.opt.enableflags & int(world_mod.SLEEP)
+    cup = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "cup")
+    links = {int(m.body_treeid[b]) for b in range(m.nbody)
+             if m.body(b).name.startswith(inst.prefix) and m.body_treeid[b] >= 0}
+    assert links and all(m.tree_sleep_policy[t] == mujoco.mjtSleepPolicy.mjSLEEP_AUTO_NEVER
+                         for t in links)
+    mujoco.mj_step(m, d, nstep=int(2.0 / m.opt.timestep))
+    assert d.tree_asleep[m.body_treeid[cup]] >= 0
+    assert all(d.tree_asleep[t] < 0 for t in links)
+
+    a = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, inst.prefix + "joint1")
+    qa = m.jnt_qposadr[m.actuator_trnid[a][0]]
+    q0 = float(d.qpos[qa])
+    d.ctrl[a] = q0 + 0.2
+    mujoco.mj_step(m, d, nstep=int(1.0 / m.opt.timestep))
+    assert abs(float(d.qpos[qa]) - (q0 + 0.2)) < 0.02
+
+    z = m.jnt_qposadr[m.body_jntadr[cup]] + 2
+    rest = float(d.qpos[z])
+    d.qpos[z] += 0.3
+    mujoco.mj_step(m, d, nstep=int(1.0 / m.opt.timestep))
+    assert abs(float(d.qpos[z]) - rest) < 0.005
+
+    mujoco.mj_step(m, d, nstep=int(1.0 / m.opt.timestep))
+    assert d.tree_asleep[m.body_treeid[cup]] >= 0
+    add_to_world(w, lambda wb: wb.add_body(name="marker", pos=[0.0, -1.5, 0.05])
+                 .add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.02, 0.02, 0.02]))
+    assert (w.data.tree_asleep < 0).all()
 
 
 def test_an_unpowered_actuator_applies_no_force_until_powered_again():

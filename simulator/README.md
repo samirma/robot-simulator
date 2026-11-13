@@ -415,7 +415,12 @@ a 10 s window falls below 0.90 the simulation prints a warning on stderr; the co
 port's `rtf` answer lists every window, and the checks claim no rate or physical bound
 for an interval a window below 0.90 overlaps (they fail, saying so). Camera streams
 render on their own GL contexts; lidar rays are cast on a mirror of the world, off the
-physics thread. A physics step's result stands as MuJoCo computed it: nothing moves a
+physics thread. Resting scene objects sleep (MuJoCo's island sleeping, on the MolmoSpaces
+engine; RoboCasa's pinned MuJoCo 3.3.1 has none): an island at rest is left out of collision
+and the solver until an awake body touches it or its state is set, and robots, being
+actuated, never sleep. The resting contacts of a scene's furniture and clutter otherwise
+take most of every step (on `ithor:1` with an arm and a mobile robot, 3.3 ms per 2 ms step
+without it, 1.5 ms with it). A physics step's result stands as MuJoCo computed it: nothing moves a
 robot or object back, and MuJoCo's own reset of the whole simulation on a non-finite
 state is switched off (`mjDSBL_AUTORESET`), as there is no reset; a world is reset by
 restarting the simulation.

@@ -16,7 +16,7 @@ when it was cleared. A staging only moves the scene's objects: in a scene that s
 without them a robot comes with none, and `add` refuses one.
 
 Physics runs on its own thread against the wall clock. Everything that reads or writes
-the model or data holds `world.lock`.
+the model or data holds `world.lock`. Resting scene objects sleep (`_sleep_at_rest`).
 """
 
 from __future__ import annotations
@@ -40,6 +40,24 @@ RTF_WINDOW_S = 10.0
 RTF_WARN = 0.90
 #: completed real-time-factor windows kept for the control port's `rtf` answer (an hour)
 RTF_HISTORY = 360
+#: MuJoCo's island sleeping (MuJoCo 3.4 and later: the MolmoSpaces engine's; RoboCasa pins
+#: 3.3.1, which has none)
+SLEEP = getattr(mujoco.mjtEnableBit, "mjENBL_SLEEP", None)
+
+
+def _sleep_at_rest(spec) -> None:
+    """Resting islands sleep (MuJoCo's island sleeping): an island whose every tree has
+    moved slower than `opt.sleep_tolerance` for a few steps is left out of collision and the
+    solver until an awake tree touches it or its state is set, and a recompile wakes every
+    tree. The compiler never lets an actuated tree sleep (`mjSLEEP_AUTO_NEVER`), so a robot
+    -- every robot has actuators -- is always awake and its commands always act, and an
+    object it holds or pushes is in its island. Without it the resting contacts of the
+    scene's own furniture and clutter take most of every step: on ithor:1 with the reBot on
+    the worktop and the ROSMASTER on the floor 3.3 ms per 2 ms step (a real-time factor of
+    0.6), 1.5 ms with it. What a sleeping object leaves out is its creep below the
+    tolerance (at most 8e-5 in any coordinate over 5 s)."""
+    if SLEEP is not None:
+        spec.option.enableflags |= int(SLEEP)
 
 
 def _no_autoreset(model) -> None:
@@ -99,6 +117,7 @@ class World:
         self.spec = scene.spec
         self.lock = threading.RLock()
         self.log = log or (lambda msg: print(msg, file=sys.stderr, flush=True))
+        _sleep_at_rest(self.spec)
         self.model = self.spec.compile()
         _no_autoreset(self.model)
         self.data = mujoco.MjData(self.model)
