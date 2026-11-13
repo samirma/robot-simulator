@@ -5,6 +5,7 @@ start when their meshes are missing, and the refusal names `run.sh setup`; a wor
 no clear spot starts without them."""
 
 import copy
+import time
 from argparse import Namespace
 
 import numpy as np
@@ -264,3 +265,152 @@ def test_the_window_draws_no_site(monkeypatch):
     simulation.run_viewer(sim)
     (h,) = handles
     assert list(h.opt.sitegroup) == [0] * 6
+
+
+# ---------------------------------------------------------------- what a frame leaves out
+
+CULL_XML = """
+<mujoco>
+  <visual><quality shadowsize="2048"/></visual>
+  <asset>
+    <mesh name="tet" vertex="0 0 0  0.2 0 0  0 0.2 0  0 0 0.2"/>
+    <material name="ground" rgba="0.7 0.7 0.7 1"/>
+  </asset>
+  <worldbody>
+    <light name="sun" directional="true" castshadow="true" pos="0 0 5" dir="1 0 -1"/>
+    <geom name="ground" type="box" size="5 5 0.05" pos="0 0 -0.05" material="ground"/>
+    <camera name="cam" pos="0 0 2" xyaxes="1 0 0 0 1 0" fovy="40"/>
+    <geom name="seen" type="mesh" mesh="tet" pos="0.1 0 0.3" rgba="0.2 0.4 0.8 1"/>
+    <geom name="caster" type="mesh" mesh="tet" pos="-1.6 0 1.2" rgba="0.8 0.2 0.2 1"/>
+    <geom name="hidden" type="mesh" mesh="tet" pos="3 0 0.3" rgba="0.2 0.8 0.2 1"/>
+  </worldbody>
+</mujoco>
+"""
+
+
+def _cull_world(xml=CULL_XML):
+    spec = mujoco.MjSpec.from_string(xml)
+    w = World(scenes.Scene("molmospaces", "test", "1", spec, geomgroup=(1, 1, 1, 0, 0, 0)),
+              log=lambda m: None)
+    mujoco.mj_forward(w.model, w.data)
+    return w
+
+
+def _kept(pool, model):
+    th = pool.threads[0]
+    return {model.geom(th.scn.geoms[i].objid).name for i in range(th.scn.ngeom)}
+
+
+def test_a_frame_leaves_out_only_the_meshes_it_cannot_show():
+    """sensors.GeomCull: a camera frame leaves out the meshes wholly outside its view
+    frustum that cast no shadow into it (`hidden`, beside the view, its shadow falling away
+    from it), and is the same, pixel for pixel, as the frame of the whole scene, as is the
+    frame rendered in a buffer larger than itself (a shared pool's). A mesh outside the
+    frustum whose shadow falls in view (`caster`) stays."""
+    import sensors
+
+    w = _cull_world()
+    view = {"camera": "cam"}
+    pools = [sensors.RenderPool(w, threads=1, max_size=(320, 240), cull=c) for c in (True, False)]
+    pools.append(sensors.RenderPool(w, threads=1, max_size=(640, 480), cull=True))
+    try:
+        out = [p.render_sync(sensors.RenderJob(view, 320, 240, rgb=True, depth=True))
+               for p in pools]
+        assert _kept(pools[0], w.model) == {"ground", "seen", "caster"}
+        assert _kept(pools[1], w.model) == {"ground", "seen", "caster", "hidden"}
+        for o in out[1:]:
+            assert np.array_equal(o["rgb"], out[0]["rgb"])
+            assert np.array_equal(o["depth"], out[0]["depth"])
+        # the caster's shadow is in the frame: without it the ground there is lit
+        gone = _cull_world(CULL_XML.replace('pos="-1.6 0 1.2"', 'pos="-1.6 0 -3"'))
+        p = sensors.RenderPool(gone, threads=1, max_size=(320, 240), cull=False)
+        try:
+            lit = p.render_sync(sensors.RenderJob(view, 320, 240))["rgb"]
+        finally:
+            p.close()
+        assert int(lit.astype(int).sum()) > int(out[0]["rgb"].astype(int).sum())
+    finally:
+        for p in pools:
+            p.close()
+
+
+def test_a_reflective_geom_leaves_nothing_out():
+    """A reflection shows what lies outside the frustum: with a reflective geom in the
+    scene, a frame leaves nothing out."""
+    import sensors
+
+    w = _cull_world(CULL_XML.replace('rgba="0.7 0.7 0.7 1"', 'rgba="0.7 0.7 0.7 1" reflectance="0.3"'))
+    assert w.model.mat_reflectance.max() == np.float32(0.3)
+    pool = sensors.RenderPool(w, threads=1, max_size=(320, 240), cull=True)
+    try:
+        pool.render_sync(sensors.RenderJob({"camera": "cam"}, 320, 240))
+        assert _kept(pool, w.model) == {"ground", "seen", "caster", "hidden"}
+    finally:
+        pool.close()
+
+
+class _Conn:
+    """A control-port connection that keeps what it is sent."""
+
+    def __init__(self):
+        import threading
+
+        self.closed = threading.Event()
+        self.subs = {}
+        self.wire_of = None
+        self.instance = None
+        self.samples = []
+
+    def send(self, header, payload=None, sub=None):
+        self.samples.append((header, payload))
+
+
+def test_streams_of_one_camera_share_its_renders():
+    """Camera streams of one camera geometry, size and rate share a render group: the
+    D405's colour stream (rgb and depth) and its depth stream (camera_depth_optical_frame,
+    the same lens in the model) get the same frames, stamp for stamp, each with its own
+    parts; a stream of another size renders on its own; the camera streams' contexts are
+    built for the renders in flight, not for each stream; a group ends with its last
+    member."""
+    import threading
+
+    sim = make_sim()
+    w = sim.world
+    rm = robot_model.load(registry.get(ARM))
+    pl = placement.place(w, sim.surfaces, rm, "worktop", False, ARM + "/")
+    w.add(Instance(ARM, rm, ARM + "/", "worktop", pl.xyz, pl.yaw), staging=pl.staging)
+    conn = _Conn()
+    sim.conns[0] = conn
+    ask = dict(robot=ARM, stream="camera", rate=30.0, width=64, height=36)
+    color = sim.op_subscribe(conn, dict(ask, camera="camera_color_optical_frame", rgb=True,
+                                        depth=True), None)["sub"]
+    depth = sim.op_subscribe(conn, dict(ask, camera="camera_depth_optical_frame", rgb=False,
+                                        depth=True), None)["sub"]
+    other = sim.op_subscribe(conn, dict(ask, camera="camera_depth_optical_frame", rgb=False,
+                                        depth=True, width=32, height=18), None)["sub"]
+    assert len(sim.camera_groups) == 2
+    sampler = threading.Thread(target=sim._sampler, daemon=True)
+    sampler.start()
+    try:
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline and not all(
+                sum(h["sub"] == s for h, _ in conn.samples) >= 5 for s in (color, depth, other)):
+            time.sleep(0.05)
+    finally:
+        sim.shutdown_event.set()
+        sampler.join(2.0)
+    frames = {s: {h["stamp"]: (h, p) for h, p in conn.samples if h["sub"] == s}
+              for s in (color, depth, other)}
+    assert all(len(f) >= 5 for f in frames.values())
+    assert frames[color].keys() == frames[depth].keys()
+    n = 64 * 36
+    for stamp, (h, p) in frames[depth].items():
+        hc, pc = frames[color][stamp]
+        assert (hc["rgb"], hc["depth"], h["rgb"], h["depth"]) == (True, True, False, True)
+        assert len(pc) == n * 3 + n * 4 and p == pc[n * 3:]
+    assert all(len(p) == 32 * 18 * 4 for _, p in frames[other].values())
+    assert sim.camera_renders.contexts() <= 2 * simulation.CAMERA_RENDERS_IN_FLIGHT
+    for s in (color, depth, other):
+        sim.op_unsubscribe(conn, {"sub": s}, None)
+    assert sim.camera_groups == {} and conn.subs == {}
+    sim.camera_renders.close()

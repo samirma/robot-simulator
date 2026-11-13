@@ -414,13 +414,21 @@ elapsed wall time and stamped with their acquisition time. When the real-time fa
 a 10 s window falls below 0.90 the simulation prints a warning on stderr; the control
 port's `rtf` answer lists every window, and the checks claim no rate or physical bound
 for an interval a window below 0.90 overlaps (they fail, saying so). Camera streams
-render on their own GL contexts; lidar rays are cast on a mirror of the world, off the
-physics thread. Resting scene objects sleep (MuJoCo's island sleeping, on the MolmoSpaces
-engine; RoboCasa's pinned MuJoCo 3.3.1 has none): an island at rest is left out of collision
-and the solver until an awake body touches it or its state is set, and robots, being
-actuated, never sleep. The resting contacts of a scene's furniture and clutter otherwise
-take most of every step (on `ithor:1` with an arm and a mobile robot, 3.3 ms per 2 ms step
-without it, 1.5 ms with it). A physics step's result stands as MuJoCo computed it: nothing moves a
+render on their own GL contexts, one pool for all of them whose threads build a context at
+their first frame, so no more contexts are built than frames are in flight (each holds the
+world's meshes and textures and the scene's shadow map: 1 GiB at iTHOR's shadowsize
+16384). Streams of one camera geometry, size and rate (the D405's colour and depth
+cameras) share one render a frame. A frame leaves out the meshes that can put nothing in
+it -- wholly outside the camera's view frustum and casting no shadow into it -- and is the
+same, pixel for pixel: MuJoCo draws every geom in each of its three passes (the shadow map
+and two lit passes) whatever the camera sees, and on macOS each mesh draw copies every
+vertex on the CPU. Lidar rays are cast on a mirror of the world, off the physics thread.
+Resting scene objects sleep (MuJoCo's island sleeping, on the MolmoSpaces engine;
+RoboCasa's pinned MuJoCo 3.3.1 has none): an island at rest is left out of collision and
+the solver until an awake body touches it or its state is set, and robots, being actuated,
+never sleep. The resting contacts of a scene's furniture and clutter otherwise take most of
+every step (on `ithor:1` with an arm and a mobile robot, 3.3 ms per 2 ms step without it,
+1.5 ms with it). A physics step's result stands as MuJoCo computed it: nothing moves a
 robot or object back, and MuJoCo's own reset of the whole simulation on a non-finite
 state is switched off (`mjDSBL_AUTORESET`), as there is no reset; a world is reset by
 restarting the simulation.

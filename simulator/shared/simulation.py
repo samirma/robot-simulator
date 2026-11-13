@@ -43,6 +43,38 @@ import worktop_objects
 from world import Instance, World
 
 READY_PREFIX = "simulation ready"
+#: render threads of the camera streams, shared by all of them (Simulation.camera_pool)
+CAMERA_RENDER_THREADS = 6
+#: renders a camera group may have in flight at once: a render takes longer than a 30 Hz
+#: period on a loaded host, and the next one starts while it finishes
+CAMERA_RENDERS_IN_FLIGHT = 2
+#: the camera pool's offscreen buffer, larger than every recorded camera: a frame smaller
+#: than the buffer is the same as in a buffer of its own size, and a stream larger than it
+#: grows it, rebuilding every thread's context (seconds without frames for the others)
+CAMERA_BUFFER = (1280, 720)
+
+
+def camera_geometry(model, cid: int) -> tuple:
+    """What a model camera's render depends on: two cameras with the same render the same
+    frame at the same instant."""
+    fields = ("cam_mode", "cam_pos", "cam_quat", "cam_poscom0", "cam_pos0", "cam_mat0",
+              "cam_orthographic", "cam_fovy", "cam_ipd", "cam_resolution", "cam_sensorsize",
+              "cam_intrinsic")
+    bodies = tuple(model.body(int(b)).name if b >= 0 else None
+                   for b in (model.cam_bodyid[cid], model.cam_targetbodyid[cid]))
+    return bodies + tuple(tuple(np.atleast_1d(getattr(model, f)[cid]).tolist())
+                          for f in fields if hasattr(model, f))
+
+
+class CameraGroup(dict):
+    """Camera streams of one camera geometry, size and rate: one schedule (`next`,
+    `period`), renders in flight (`busy`), last frame sent (`last`), its `members`
+    {sub id: stream}."""
+
+    def __init__(self, key, period: float):
+        super().__init__(kind="camera", period=period, next=time.monotonic(), busy=0, last=0.0)
+        self.key = key
+        self.members: dict[int, dict] = {}
 
 
 def log(msg: str) -> None:
@@ -68,9 +100,6 @@ class Conn:
         self.pending_samples: dict[int, int] = {}
         self.plock = threading.Lock()
         self.subs: dict[int, dict] = {}
-        # render pools of ended camera streams, kept for this connection's next camera
-        # stream: a pool's GL contexts hold the whole scene, which takes long to build
-        self.idle_pools: list = []
         self.closed = threading.Event()
         self.writer = threading.Thread(target=self._write, daemon=True, name=f"conn{self.id}-w")
         self.writer.start()
@@ -148,6 +177,10 @@ class Simulation:
         self.world: World | None = None
         self.surfaces = None
         self.renders = None
+        # the camera streams' render threads (`camera_pool`) and their render groups:
+        # streams of one camera geometry, size and rate share a render (`CameraGroup`)
+        self.camera_renders = None
+        self.camera_groups: dict[tuple, CameraGroup] = {}
         self.listener = None
 
     # -------------------------------------------------------------- startup
@@ -279,11 +312,9 @@ class Simulation:
         conn.close()
         with self.clock:
             self.conns.pop(conn.id, None)
-        for sub in list(conn.subs.values()):
-            if "pool" in sub:
-                sub["pool"].close()
-        for pool in conn.idle_pools:
-            pool.close()
+            for sid, sub in list(conn.subs.items()):
+                self._leave_group(sid, sub)
+            conn.subs.clear()
         inst = conn.instance
         if inst is not None and not self.shutdown_event.is_set():
             # The spawn that owned this robot is gone (ended, failed or killed):
@@ -683,53 +714,85 @@ class Simulation:
                "conn": conn, "params": h, "busy": 0, "last": 0.0}
         if kind == "camera":
             cam = f"{inst.prefix}{h['camera']}"
-            if mujoco.mj_name2id(self.world.model, mujoco.mjtObj.mjOBJ_CAMERA, cam) < 0:
+            cid = mujoco.mj_name2id(self.world.model, mujoco.mjtObj.mjOBJ_CAMERA, cam)
+            if cid < 0:
                 raise KeyError(f"no camera {h['camera']!r} on {inst.id}")
-            # Each camera stream renders on its own pair of threads with a buffer of its
-            # own size, so one stream never waits behind another or a scene render; the
-            # connection's idle pool of that size, an ended stream's, is taken again.
             size = (int(h["width"]), int(h["height"]))
-            with self.clock:
-                idle = next((x for x in conn.idle_pools if tuple(x.max_size) == size), None)
-                if idle is not None:
-                    conn.idle_pools.remove(idle)
-            sub["pool"] = idle or sensors.RenderPool(self.world, threads=2, max_size=size)
+            key = (camera_geometry(self.world.model, cid), size, sub["period"])
+            self.camera_pool().fit(*size)
         elif kind not in ("state", "lidar"):
             raise ValueError(f"unknown stream {kind!r}")
         sid = next(self.sub_ids)
         with self.clock:
+            if kind == "camera":
+                # Streams of one camera geometry, size and rate (the D405's colour and depth
+                # cameras are one lens in the model) share a group's schedule and render: a
+                # frame of the group is each member's frame of that instant, pixel for pixel
+                # what a render of its own camera would give. A new stream's first frame is
+                # the group's next, at most a period away; a new group's comes at once.
+                group = self.camera_groups.get(key)
+                if group is None:
+                    group = self.camera_groups[key] = CameraGroup(key, sub["period"])
+                group.members[sid] = sub
+                sub["group"] = group
             conn.subs[sid] = sub
         return {"sub": sid}
+
+    def camera_pool(self) -> sensors.RenderPool:
+        """The camera streams' render threads, shared by every stream: a thread builds its
+        GL context at its first frame, and no more threads render than frames are in flight
+        at once (CAMERA_RENDERS_IN_FLIGHT per group), so the contexts -- each holds the
+        whole world's meshes and textures and the scene's shadow map, 1 GiB on iTHOR -- are
+        built once for all streams, not for each."""
+        with self.clock:
+            if self.camera_renders is None:
+                self.camera_renders = sensors.RenderPool(self.world, threads=CAMERA_RENDER_THREADS,
+                                                         max_size=CAMERA_BUFFER)
+            return self.camera_renders
+
+    def _leave_group(self, sid, sub) -> None:
+        """Under self.clock: the stream `sid` leaves its render group (camera streams)."""
+        group = sub.get("group")
+        if group is None:
+            return
+        group.members.pop(sid, None)
+        if not group.members and self.camera_groups.get(group.key) is group:
+            del self.camera_groups[group.key]
 
     def op_unsubscribe(self, conn, h, p):
         """Ends one of this connection's streams (`sub`, as `subscribe` answered it): a
         driver that streams only while its own subscribers listen (the Astra's lazy
         pipeline) stops the rendering with it. A sample already in flight may still
-        arrive. A camera stream's render pool stays with the connection for its next
-        camera stream of the same size."""
+        arrive."""
         with self.clock:
             sub = conn.subs.pop(int(h["sub"]), None)
-            if sub is not None and "pool" in sub:
-                conn.idle_pools.append(sub["pool"])
+            if sub is not None:
+                self._leave_group(int(h["sub"]), sub)
         if sub is None:
             raise KeyError(f"no stream {h['sub']!r} on this connection")
         return {}
 
     def _sampler(self):
-        """Fires every due subscription at its rate, by elapsed wall time."""
+        """Fires every due subscription at its rate, by elapsed wall time; camera streams
+        by their render group."""
         while not self.shutdown_event.is_set():
             now = time.monotonic()
             nxt = now + 0.01
             with self.clock:
                 subs = [(sid, s) for c in self.conns.values() for sid, s in c.subs.items()
-                        if not c.closed.is_set()]
-            for sid, s in subs:
+                        if not c.closed.is_set() and s["kind"] != "camera"]
+                groups = list(self.camera_groups.values())
+            due = [(sid, s) for sid, s in subs] + [(None, g) for g in groups]
+            for sid, s in due:
                 if s["next"] <= now:
-                    # a camera may have two renders in flight; other streams are sampled
-                    # synchronously
-                    if s["busy"] < (2 if s["kind"] == "camera" else 1):
+                    # a camera group may have CAMERA_RENDERS_IN_FLIGHT renders in flight;
+                    # other streams are sampled synchronously
+                    if s["busy"] < (CAMERA_RENDERS_IN_FLIGHT if sid is None else 1):
                         try:
-                            self._fire(sid, s)
+                            if sid is None:
+                                self._fire_camera(s)
+                            else:
+                                self._fire(sid, s)
                         except Exception as exc:
                             log(f"warning: stream {s['kind']} failed: {exc}")
                     s["next"] += s["period"]
@@ -739,6 +802,56 @@ class Simulation:
             delay = nxt - time.monotonic()
             if delay > 0:
                 time.sleep(min(delay, 0.01))
+
+    def _fire_camera(self, group):
+        """One render of a camera group, sent to each of its members: rgb if any member
+        wants it, depth if any does; each member gets its own parts."""
+        with self.clock:
+            members = [(sid, s) for sid, s in group.members.items()
+                       if not s["conn"].closed.is_set()]
+        members = [(sid, s) for sid, s in members if s["inst"].id in self.world.robots]
+        if not members:
+            return
+        _, first = members[0]
+        prm0 = first["params"]
+        width, height = int(prm0["width"]), int(prm0["height"])
+        want_rgb = any(bool(s["params"].get("rgb", True)) for _, s in members)
+        want_depth = any(bool(s["params"].get("depth", False)) for _, s in members)
+        group["busy"] += 1
+
+        def done(res, group=group):
+            group["busy"] -= 1
+            if isinstance(res, Exception):
+                log(f"warning: camera render failed: {res}")
+                return
+            if res["stamp"] <= group["last"]:
+                return  # overtaken by a newer frame: never send samples out of order
+            group["last"] = res["stamp"]
+            with self.clock:
+                now_members = [(sid, s) for sid, s in group.members.items()]
+            parts = {}
+            for sid, s in now_members:
+                prm = s["params"]
+                rgb, depth = bool(prm.get("rgb", True)), bool(prm.get("depth", False))
+                if (rgb and "rgb" not in res) or (depth and "depth" not in res):
+                    continue  # joined after this render was asked for without its parts
+                payload = []
+                if rgb:
+                    if "rgb" not in parts:
+                        parts["rgb"] = res["rgb"].tobytes()
+                    payload.append(parts["rgb"])
+                if depth:
+                    if "depth" not in parts:
+                        parts["depth"] = res["depth"].tobytes()
+                    payload.append(parts["depth"])
+                s["conn"].send({"event": "sample", "sub": sid, "stamp": res["stamp"],
+                                "sim_time": res["sim_time"], "width": width, "height": height,
+                                "rgb": rgb, "depth": depth}, b"".join(payload), sub=sid)
+
+        inst = first["inst"]
+        self.camera_pool().submit(sensors.RenderJob(
+            {"camera": f"{inst.prefix}{prm0['camera']}"}, width, height,
+            rgb=want_rgb, depth=want_depth, callback=done))
 
     def _fire(self, sid, s):
         conn, inst, prm = s["conn"], s["inst"], s["params"]
@@ -792,31 +905,6 @@ class Simulation:
                     s["busy"] -= 1
 
             threading.Thread(target=scan, daemon=True, name="lidar").start()
-        elif kind == "camera":
-            s["busy"] += 1
-            width, height = int(prm["width"]), int(prm["height"])
-            want_rgb, want_depth = bool(prm.get("rgb", True)), bool(prm.get("depth", False))
-
-            def done(res, sid=sid, s=s):
-                s["busy"] -= 1
-                if isinstance(res, Exception):
-                    log(f"warning: camera render failed: {res}")
-                    return
-                if res["stamp"] <= s["last"]:
-                    return  # overtaken by a newer frame: never send samples out of order
-                s["last"] = res["stamp"]
-                parts = []
-                if want_rgb:
-                    parts.append(res["rgb"].tobytes())
-                if want_depth:
-                    parts.append(res["depth"].tobytes())
-                conn.send({"event": "sample", "sub": sid, "stamp": res["stamp"],
-                           "sim_time": res["sim_time"], "width": width, "height": height,
-                           "rgb": want_rgb, "depth": want_depth}, b"".join(parts), sub=sid)
-
-            s["pool"].submit(sensors.RenderJob(
-                {"camera": f"{inst.prefix}{prm['camera']}"}, width, height,
-                rgb=want_rgb, depth=want_depth, callback=done))
 
     # -------------------------------------------------------------- shutdown
 
