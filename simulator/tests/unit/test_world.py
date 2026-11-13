@@ -358,13 +358,20 @@ def test_resting_objects_sleep_and_robots_never_do():
 
 def test_an_unpowered_actuator_applies_no_force_until_powered_again():
     """World.set_power (the control port's `power`: a servo whose torque is off): unpowered,
-    an actuator applies no force and its joint moves only as the physics moves it -- the
-    AiNex's right elbow yaw, which its servo holds against gravity at home, swings down --
-    and it stays unpowered through a recompile (another robot added); powered again it has
-    the gain and bias its model compiled and holds its joint where it is told."""
+    an actuator applies no force and its joint moves only as the physics moves it, against
+    the joint's own damping and friction -- the AiNex's head tilt, which its servo holds
+    against gravity at home, nods down -- and it stays unpowered through a recompile
+    (another robot added); powered again it has the gain and bias its model compiled and
+    holds its joint where it is told.
+
+    The head tilt has the URDF's leg/head dynamics (damping 0.02 N.m.s/rad, no friction;
+    robots_specs/ainex/import.md), so gravity's 0.0044 N.m on the head turns it at about
+    0.2 rad/s against that damping. An arm joint would not move: the URDF's arm friction
+    (0.2 N.m) exceeds gravity's pull on every arm joint in any pose (at most 0.16 N.m, the
+    shoulder pitch with the arm level), and a leg joint passes its load to the other leg."""
     w, s = make_world()
     spawn(w, s, "ainex", "floor")
-    name = "ainex/r_el_yaw"
+    name = "ainex/head_tilt"
     act = lambda: mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
     a = act()
     gain, bias = w.model.actuator_gainprm[a].copy(), w.model.actuator_biasprm[a].copy()
@@ -374,13 +381,13 @@ def test_an_unpowered_actuator_applies_no_force_until_powered_again():
     for _ in range(half_s):
         mujoco.mj_step(w.model, w.data)
     q0 = float(w.data.qpos[qa])
-    assert abs(w.data.qfrc_actuator[va]) > 0.02       # the servo holds it against gravity
+    assert abs(w.data.qfrc_actuator[va]) > 0.002      # the servo holds it against gravity
     w.set_power(name, False)
     assert not w.powered(name)
-    for _ in range(half_s):
+    for _ in range(2 * half_s):
         mujoco.mj_step(w.model, w.data)
     assert w.data.qfrc_actuator[va] == 0.0
-    assert abs(w.data.qpos[qa] - q0) > 0.05            # limp: it swung under gravity
+    assert abs(w.data.qpos[qa] - q0) > 0.1             # limp: it nodded under gravity
     spawn(w, s, "myagv", "floor")                      # a recompile
     a = act()
     assert not np.any(w.model.actuator_gainprm[a]) and not np.any(w.model.actuator_biasprm[a])
@@ -396,7 +403,7 @@ def test_an_unpowered_actuator_applies_no_force_until_powered_again():
     assert np.array_equal(w.model.actuator_biasprm[a], bias)
     for _ in range(half_s):
         mujoco.mj_step(w.model, w.data)
-    assert abs(w.data.qpos[qa] - q1) < 0.02 and abs(w.data.qfrc_actuator[va]) > 0.02
+    assert abs(w.data.qpos[qa] - q1) < 0.02 and abs(w.data.qfrc_actuator[va]) > 0.002
 
 
 def test_a_diverging_step_stands_and_the_world_is_not_reset():
