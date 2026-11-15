@@ -18,6 +18,7 @@ import importlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -257,24 +258,35 @@ class _TimeoutTransport(xmlrpc.client.Transport):
         return conn
 
 
+#: what a late reply raises: socket.timeout is TimeoutError only from Python 3.10 (Noetic's 3.8)
+LATE = (TimeoutError, socket.timeout)
+MASTER_URI = "http://127.0.0.1:11311"
+
+
 def ros1_lost_nodes(names) -> list:
-    """Recorded nodes that are not registered or whose XML-RPC server no longer answers
-    (twice in a row, so one slow reply is not a loss)."""
-    master = xmlrpc.client.ServerProxy("http://127.0.0.1:11311", transport=_TimeoutTransport())
+    """Recorded nodes that are gone: not registered with the master, or registered but with
+    no process behind their XML-RPC server (the connection is refused or reset), twice in a
+    row. A reply that is only late -- a busy node, or the whole host stalled, as when the
+    simulation ran at a real-time factor of 0.15 for 11 s and a ROSMASTER wire reported its
+    live /driver_node lost -- is not a loss; nor is a master that does not answer in time."""
+    master = xmlrpc.client.ServerProxy(MASTER_URI, transport=_TimeoutTransport())
     lost = []
     for n in names:
-        ok = False
+        gone = True
         for _ in range(2):
             try:
                 code, _, uri = master.lookupNode("/rsim", n)
-                if code != 1:
+                if code == 1:
+                    xmlrpc.client.ServerProxy(uri, transport=_TimeoutTransport()).getPid("/rsim")
+                    gone = False
                     break
-                xmlrpc.client.ServerProxy(uri, transport=_TimeoutTransport()).getPid("/rsim")
-                ok = True
+            except LATE:
+                gone = False
                 break
             except (OSError, xmlrpc.client.Error):
-                time.sleep(0.5)
-        if not ok:
+                pass
+            time.sleep(0.5)
+        if gone:
             lost.append(n)
     return lost
 

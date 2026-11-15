@@ -329,7 +329,9 @@ becomes rosbridge answering its own node's `get_parameters` (ROS 1: `get_loggers
 other process of the wire reported dead (`lost process(es) ...`). A ROS 1
 node killed without unregistering stays on the master's list, so a ROS 1 wire also asks
 each recorded node's XML-RPC server every 2 s and ends itself, reporting
-`lost node(s) ...`, when one stops answering.
+`lost node(s) ...`, when one is gone: no longer registered, or nothing listening behind its
+server (the connection refused or reset, twice in a row). A reply that is only late -- a
+busy node or a stalled host -- is not a loss.
 
 ### Adaptations and estimates
 
