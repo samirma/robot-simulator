@@ -50,7 +50,7 @@ the /cmd_vel yaw-adjust path and the arm watchdog sources in `ros.yml`).
    `grip_joint`) become `<equality><joint polycoef="0 k 0 0 0"/>` constraints.
 6. Actuators: one `position` actuator per actuated URDF joint (`arm_joint1`–`arm_joint5`,
    `grip_joint`), named after the joint, `ctrlrange` = URDF limits (rad), `forcerange` =
-   URDF `effort` (100); four `velocity` actuators on the added wheel joints (rad/s).
+   the bus servo's stall torque (A8; not the URDF `effort` 100); four `velocity` actuators on the added wheel joints (rad/s).
 7. Adaptations A1–A8 below, then a `home` keyframe for the boot pose.
 
 The conversion is `robots_specs/tools/models/rosmaster_x3_plus.py` (standard library + the
@@ -166,10 +166,21 @@ simulator mapping servo 30° clamps to −1.54 (0.031 rad short of the wire valu
 **A8 — Velocity and effort limits.** The URDF limits `arm_joint1`–`arm_joint5` and
 `grip_joint` to `effort="100"` (N·m) and `velocity="1"` (rad/s) (`yahboomcar_X3plus.urdf`
 L143–L319); the mimic joints of the gripper linkage are `continuous` with no limits. The
-model carries the effort on each of the six joints twice: the joint's `actuatorfrcrange` and
-its servo actuator's `forcerange`, both ±100 N·m (step 6). The pinned sources give no torque
-for the arm's bus servos, so no hardware figure stands against the URDF's 100 N·m; with the
-servo gains of A5 a position error would have to exceed 5 rad to reach it. MuJoCo has no
+URDF's 100 N·m is not the hardware's: the arm's bus servos stall far below it. The pinned
+sources give no servo torque, so the model takes Yahboom's figures for its 6-servo bus arm,
+"15kg×5 + 6kg×1 serial bus intelligent servo" (the DOFBOT arm,
+<https://www.yahboom.store/products/dofbot-pi>; the X3 PLUS's own page sells the
+"6KG serial bus smart servo for Yahboom Robotic Arm" as its spare,
+<https://www.yahboom.store/products/rosmaster-x3-plus>; the 15 kg servo:
+<https://category.yahboom.net/products/15kg-serial-bus-servo>, retrieved 2026-12-20):
+**estimate**, 15 kgf·cm = 1.471 N·m on `arm_joint1`–`arm_joint5` and 6 kgf·cm = 0.588 N·m
+at the gripper servo, which turns `grip_joint` 90° per 150° of servo (the driver's
+conversion, A7), so 0.588 · 150 / 90 = 0.981 N·m at `grip_joint`. That torque is each servo
+actuator's `forcerange` (step 6), what the servo can apply; the joint's `actuatorfrcrange`
+keeps the URDF's ±100 N·m (the model preserves the URDF's effort limits), which the servo's
+torque stays inside. The arm holds itself well inside it: gravity loads
+`arm_joint2` with at most 0.30 N·m (arm level), `arm_joint3` 0.19 N·m. The served
+`robot_description` keeps the URDF's `effort="100"` unchanged. MuJoCo has no
 joint velocity limit, so the URDF's 1 rad/s is not enforced. It also conflicts with the
 vendor's driver: a servo moves to its target over the commanded `run_time`, at most 2000 ms
 (`Rosmaster_Lib.py` L814–L818), so a move across a servo's 180° range takes at least
@@ -195,7 +206,10 @@ The differences, the same as `ros.yml` `model.robot_description.differences_from
   model keeps, [−1.54, 0].
 * A8: `robot_description` limits `arm_joint1`–`arm_joint5` and `grip_joint` to `velocity="1"`
   rad/s (`yahboomcar_X3plus.urdf` L143, L178, L213, L248, L283, L319); the model does not carry
-  it (MuJoCo has no joint velocity limit). The `effort="100"` it carries.
+  it (MuJoCo has no joint velocity limit). Their `effort="100"` it carries as each joint's
+  `actuatorfrcrange`; the servo actuators apply at most the bus servos' stall torque,
+  1.471 N·m on `arm_joint1`–`arm_joint5` and 0.981 N·m on `grip_joint` (estimate from
+  Yahboom's figures).
 
 Joint names, axes, ranges and zero offsets are otherwise the same.
 

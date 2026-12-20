@@ -32,6 +32,12 @@ ROLLER_MASS = 0.004
 HUB_MASS = 0.08
 WHEEL_MAX = 17.5           # rad/s = 0.7 m/s firmware per-wheel clamp / 0.04 m
 WHEEL_TORQUE = 1.0         # N m, estimate
+KGF_CM = 0.0980665         # N m per kgf cm
+# Yahboom's 6-servo bus arm: five 15 kg cm servos and one 6 kg cm gripper servo (estimate from
+# manufacturer figures, import.md A8); the gripper's servo turns grip_joint 90 deg per 150 deg
+# (the driver's conversion, Mcnamu_X3plus.py), so its torque at grip_joint is 150/90 times
+SERVO_TORQUE = {**{f"arm_joint{i}": 15 * KGF_CM for i in range(1, 6)},
+                "grip_joint": 6 * KGF_CM * 150 / 90}
 
 
 def fmt(v):
@@ -191,7 +197,8 @@ def fill_link(body, lname):
                 ja["class"] = "servo"
                 SERVO_JOINTS.append((j.get("name"), lim))
             if lim is not None and lim.get("effort"):
-                # the URDF effort limit, also the servo actuator's forcerange (import.md A8)
+                # the URDF effort limit (spec §1); the servo actuator's forcerange is the bus
+                # servo's stall torque, well inside it (import.md A8)
                 ja["actuatorfrcrange"] = f"-{lim.get('effort')} {lim.get('effort')}"
             ET.SubElement(cb, "joint", ja)
         elif jt != "fixed":
@@ -288,7 +295,7 @@ act = ET.SubElement(root, "actuator")
 for jn, lim in SERVO_JOINTS:
     ET.SubElement(act, "position", {"class": "servo", "name": jn, "joint": jn,
                                     "ctrlrange": f"{lim.get('lower')} {lim.get('upper')}",
-                                    "forcerange": f"-{lim.get('effort')} {lim.get('effort')}"})
+                                    "forcerange": fmt([-SERVO_TORQUE[jn], SERVO_TORQUE[jn]])})
 for wname in WHEELS:
     ET.SubElement(act, "velocity", {"class": "wheel", "name": f"{wname}_joint", "joint": f"{wname}_joint"})
 

@@ -422,12 +422,12 @@
     <joint joint1="llink_joint3" joint2="grip_joint" polycoef="0 -1 0 0 0" solref="0.005 1" />
   </equality>
   <actuator>
-    <position class="servo" name="arm_joint1" joint="arm_joint1" ctrlrange="-1.5708 1.5708" forcerange="-100 100" />
-    <position class="servo" name="arm_joint2" joint="arm_joint2" ctrlrange="-1.5708 1.5708" forcerange="-100 100" />
-    <position class="servo" name="arm_joint3" joint="arm_joint3" ctrlrange="-1.5708 1.5708" forcerange="-100 100" />
-    <position class="servo" name="arm_joint4" joint="arm_joint4" ctrlrange="-1.5708 1.5708" forcerange="-100 100" />
-    <position class="servo" name="arm_joint5" joint="arm_joint5" ctrlrange="-1.5708 3.14159" forcerange="-100 100" />
-    <position class="servo" name="grip_joint" joint="grip_joint" ctrlrange="-1.54 0" forcerange="-100 100" />
+    <position class="servo" name="arm_joint1" joint="arm_joint1" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />
+    <position class="servo" name="arm_joint2" joint="arm_joint2" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />
+    <position class="servo" name="arm_joint3" joint="arm_joint3" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />
+    <position class="servo" name="arm_joint4" joint="arm_joint4" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />
+    <position class="servo" name="arm_joint5" joint="arm_joint5" ctrlrange="-1.5708 3.14159" forcerange="-1.471 1.471" />
+    <position class="servo" name="grip_joint" joint="grip_joint" ctrlrange="-1.54 0" forcerange="-0.980665 0.980665" />
     <velocity class="wheel" name="front_left_joint" joint="front_left_joint" />
     <velocity class="wheel" name="front_right_joint" joint="front_right_joint" />
     <velocity class="wheel" name="back_left_joint" joint="back_left_joint" />

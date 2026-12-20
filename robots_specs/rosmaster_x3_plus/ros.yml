@@ -291,7 +291,9 @@ model:
       rad; model.xml keeps the URDF limit (robot_description governs) (import.md A7)
     - robot_description limits arm_joint1-5 and grip_joint to velocity="1" rad/s (yahboomcar_X3plus.urdf L143, L178,
       L213, L248, L283, L319); model.xml does not carry it, MuJoCo having no joint velocity limit (import.md A8). Their
-      effort="100" the model carries (actuatorfrcrange and the servo forcerange)
+      effort="100" the model carries as each joint's actuatorfrcrange; the servo actuators' forcerange is the bus
+      servos' stall torque, 1.471 N m on arm_joint1-5 and 0.981 N m on grip_joint (estimate from Yahboom's figures,
+      import.md A8)
 nodes:
 - name: /driver_node
   package: yahboomcar_bringup
