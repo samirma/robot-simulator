@@ -1,0 +1,4 @@
+# The MuJoCo this engine runs, in place of upstream MolmoSpaces' own pin (mujoco~=3.5.0 in its
+# pyproject.toml): run.sh setup installs it with `uv pip install --override`. The simulator uses
+# only MolmoSpaces' scene assets and utilities, which import and load on it.
+mujoco==4.2.0

@@ -201,14 +201,17 @@ def poses(frame_pos, yaw: float) -> dict:
 def _absolute_files(spec, base: Path) -> None:
     """Asset files relative to the model's own folder made absolute, so the model can be
     attached into a spec read from elsewhere."""
-    meshdir = base / (spec.meshdir or "")
-    texdir = base / (spec.texturedir or "")
+    # the folders are the compiler's (spec.meshdir and spec.texturedir are deprecated
+    # since 3.3.7); 3.3.1, RoboCasa's, has them only on the spec
+    dirs = spec.compiler if hasattr(spec.compiler, "meshdir") else spec
+    meshdir = base / (dirs.meshdir or "")
+    texdir = base / (dirs.texturedir or "")
     for kind, folder in (("meshes", meshdir), ("textures", texdir)):
         for el in getattr(spec, kind):
             if el.file and not os.path.isabs(el.file):
                 el.file = str((folder / el.file).resolve())
-    spec.meshdir = ""
-    spec.texturedir = ""
+    dirs.meshdir = ""
+    dirs.texturedir = ""
 
 
 def _collidable(geom) -> bool:

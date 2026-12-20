@@ -46,16 +46,35 @@ def clamp_near(scn, near: float) -> None:
         c.frustum_width *= s
 
 
-#: mjvGeom as MuJoCo lays it out (mjvisualize.h; the same in 3.3.1, RoboCasa's, and 3.5,
-#: MolmoSpaces'); GeomCull checks it against the bindings before it relies on it
-MJV_GEOM = np.dtype([
-    ("type", np.int32), ("dataid", np.int32), ("objtype", np.int32), ("objid", np.int32),
-    ("category", np.int32), ("matid", np.int32), ("texcoord", np.int32), ("segid", np.int32),
-    ("size", np.float32, 3), ("pos", np.float32, 3), ("mat", np.float32, 9),
-    ("rgba", np.float32, 4), ("emission", np.float32), ("specular", np.float32),
-    ("shininess", np.float32), ("reflectance", np.float32), ("label", np.uint8, 100),
-    ("camdist", np.float32), ("modelrbound", np.float32), ("transparent", np.uint8)],
-    align=True)
+#: mjvGeom's fields in mjvisualize.h's order. Those marked True are not in every MuJoCo
+#: this simulator runs: 3.11 added texid, texuniform and texrepeat, and castshadow (4.2,
+#: MolmoSpaces', has all four; 3.3.1, RoboCasa's, none); a field is in the layout when the
+#: bindings' mjvGeom has it. GeomCull checks the layout against the bindings before it
+#: relies on it.
+_MJV_GEOM_FIELDS = (
+    (("type", np.int32), False), (("dataid", np.int32), False),
+    (("objtype", np.int32), False), (("objid", np.int32), False),
+    (("category", np.int32), False), (("matid", np.int32), False),
+    (("texid", np.int32), True), (("texuniform", np.int32), True),
+    (("texcoord", np.int32), False), (("segid", np.int32), False),
+    (("size", np.float32, 3), False), (("pos", np.float32, 3), False),
+    (("mat", np.float32, 9), False), (("rgba", np.float32, 4), False),
+    (("emission", np.float32), False), (("specular", np.float32), False),
+    (("shininess", np.float32), False), (("reflectance", np.float32), False),
+    (("texrepeat", np.float32, 2), True), (("castshadow", np.uint8), True),
+    (("label", np.uint8, 100), False), (("camdist", np.float32), False),
+    (("modelrbound", np.float32), False), (("transparent", np.uint8), False))
+
+
+def mjv_geom_dtype(geom=None) -> np.dtype:
+    """mjvGeom's layout in the running MuJoCo: the optional fields `geom` (an MjvGeom of
+    the bindings; by default a new one) has."""
+    geom = mujoco.MjvGeom() if geom is None else geom
+    return np.dtype([f for f, optional in _MJV_GEOM_FIELDS
+                     if not optional or hasattr(geom, f[0])], align=True)
+
+
+MJV_GEOM = mjv_geom_dtype()
 
 
 class GeomCull:
@@ -460,7 +479,7 @@ def joint_readings(world, inst) -> dict:
     m, d = world.model, world.data
     out = {}
     for name, j in world.robot_elements(inst, mujoco.mjtObj.mjOBJ_JOINT):
-        if m.jnt_type[j] not in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
+        if int(m.jnt_type[j]) not in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
             continue
         qa, va = m.jnt_qposadr[j], m.jnt_dofadr[j]
         out[name] = [float(d.qpos[qa]), float(d.qvel[va]), float(d.qfrc_actuator[va])]
@@ -474,7 +493,7 @@ def joint_gravcomp(world, inst) -> dict:
     m, d = world.model, world.data
     out = {}
     for name, j in world.robot_elements(inst, mujoco.mjtObj.mjOBJ_JOINT):
-        if m.jnt_type[j] in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
+        if int(m.jnt_type[j]) in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
             out[name] = float(d.qfrc_gravcomp[m.jnt_dofadr[j]])
     return out
 

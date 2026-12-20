@@ -90,7 +90,7 @@ def _home(spec: mujoco.MjSpec):
         mujoco.mj_resetDataKeyframe(m, d, kid)
     for j in range(m.njnt):
         a = m.jnt_qposadr[j]
-        if m.jnt_type[j] in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
+        if int(m.jnt_type[j]) in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
             home[m.joint(j).name] = float(d.qpos[a])
         elif m.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE:
             root = (tuple(float(x) for x in d.qpos[a:a + 3]),

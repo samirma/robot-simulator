@@ -41,8 +41,9 @@ do_setup() {
   checkout "$MOLMOSPACES_URL" "$MOLMOSPACES_REV" "$MOLMOSPACES_DIR"
   make_venv
   do_repair
-  echo ">> installing molmospaces[mujoco] (editable, pinned checkout)"
-  VIRTUAL_ENV="$VENV_DIR" uv pip install -q -e "${MOLMOSPACES_DIR}[mujoco]" pyyaml scipy pillow
+  echo ">> installing molmospaces[mujoco] (editable, pinned checkout; MuJoCo from mujoco-override.txt)"
+  VIRTUAL_ENV="$VENV_DIR" uv pip install -q --override "$ENGINE_ROOT/mujoco-override.txt" \
+    -e "${MOLMOSPACES_DIR}[mujoco]" pyyaml scipy pillow
   echo ">> installing default assets (scene indices, object and grasp metadata)"
   "$PY" -m molmo_spaces.molmo_spaces_constants >/dev/null
   do_repair

@@ -58,7 +58,7 @@ def camera_geometry(model, cid: int) -> tuple:
     """What a model camera's render depends on: two cameras with the same render the same
     frame at the same instant."""
     fields = ("cam_mode", "cam_pos", "cam_quat", "cam_poscom0", "cam_pos0", "cam_mat0",
-              "cam_orthographic", "cam_fovy", "cam_ipd", "cam_resolution", "cam_sensorsize",
+              "cam_projection", "cam_orthographic", "cam_fovy", "cam_ipd", "cam_resolution", "cam_sensorsize",
               "cam_intrinsic")
     bodies = tuple(model.body(int(b)).name if b >= 0 else None
                    for b in (model.cam_bodyid[cid], model.cam_targetbodyid[cid]))

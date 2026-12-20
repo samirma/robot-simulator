@@ -515,9 +515,14 @@ def test_every_registry_robot_loads_as_one_body(rid):
     key = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_KEY, "home")
     assert key >= 0, f"{rid} has no home keyframe"
     mujoco.mj_resetDataKeyframe(m, d, key)
-    for j in range(m.njnt):
-        if m.jnt_type[j] in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
-            assert rm.home[m.joint(j).name] == d.qpos[m.jnt_qposadr[j]], m.joint(j).name
+    # every hinge and slide joint is in the home pose (compared one by one: from MuJoCo
+    # 3.12 a numpy joint type is never `in` a tuple of mjtJoint values, and the home pose
+    # came out empty)
+    moving = [j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE
+              or m.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE]
+    assert moving and sorted(rm.home) == sorted(m.joint(j).name for j in moving)
+    for j in moving:
+        assert rm.home[m.joint(j).name] == d.qpos[m.jnt_qposadr[j]], m.joint(j).name
 
 
 def test_shadows_are_sized_by_the_scene_not_by_parked_objects():

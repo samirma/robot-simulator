@@ -1,6 +1,6 @@
 """MuJoCo helpers the simulation's modules share, one copy each (spec §4 "Shared logic
 exists once"): a heading as a quaternion and a rotation, a body's subtree, the world box
-of every geom, and removing an element from a spec on either engine's MuJoCo (3.5 and 3.3).
+of every geom, and removing an element from a spec on either engine's MuJoCo (4.2 and 3.3).
 
 The worktop survey (`worktop_survey.py`) keeps its own ports of the reference project's
 helpers, line for line, so the robot stands exactly where the reference stood it.
@@ -50,7 +50,7 @@ def geom_aabbs(model, data):
 
 
 def spec_delete(spec, element) -> None:
-    """Remove an element from a spec: MuJoCo 3.5 through `spec.delete`, 3.3 through
+    """Remove an element from a spec: MuJoCo 3.5 and later (MolmoSpaces runs 4.2) through `spec.delete`, 3.3 through
     `detach_body` for a body and the element's own `delete` otherwise."""
     if hasattr(spec, "delete"):
         spec.delete(element)

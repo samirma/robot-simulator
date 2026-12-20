@@ -472,7 +472,7 @@ def solve_by_island(spec) -> None:
     the scene as one problem: RoboCasa's lightest objects (a 1.2 g straw and sugar cube, 3-7 g
     shrimp and marshmallows) came off their first contacts with the counters at metres per
     second and knocked the others over. From 3.3.6 on MuJoCo solves by island by default
-    (MolmoSpaces runs 3.5.0); on 3.3.1 that is the island flag, which works with the CG
+    (MolmoSpaces runs 4.2.0); on 3.3.1 that is the island flag, which works with the CG
     solver. Nothing else of the scene changes."""
     import mujoco
 

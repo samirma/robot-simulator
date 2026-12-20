@@ -122,7 +122,7 @@ own kitchen objects on its counters:
     marshmallows, cookie-dough balls) came off their first contacts with the counters at
     up to 5.6 m/s and knocked the others over: on `robocasa:3-5` 23 of 24 objects moved,
     six onto the floor, and on `robocasa:5-2` the solve diverged. The same scene XML is
-    still under MuJoCo 3.3.6 and later (MolmoSpaces runs 3.5.0), which solve by constraint
+    still under MuJoCo 3.3.6 and later (MolmoSpaces runs 4.2.0), which solve by constraint
     island by default, and unstable again there with islands disabled. So a RoboCasa scene
     is solved by island (`scenes.solve_by_island`: on 3.3.1 the island flag, which works
     with the CG solver). Timestep, cone, `impratio` and the objects' own figures are

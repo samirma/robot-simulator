@@ -10,7 +10,7 @@ interpreter -- while ``mjpython`` dies on a shebang naming a directory that is g
 anything that imports an editable package through its finder imports from nowhere.
 
 Rewritten in place rather than rebuilt, because a rebuild re-resolves every dependency:
-the two engines run MuJoCo 3.5.0 and 3.3.1 and disagree on spec-editing APIs, and a
+the two engines run MuJoCo 4.2.0 and 3.3.1 and disagree on spec-editing APIs, and a
 fresh resolve is free to move either. This changes paths and nothing else.
 
 The old location is read from ``bin/activate``; the prefix that moved is what is left

@@ -52,7 +52,7 @@ def objects(model, data) -> dict:
 
 
 def _delete(spec, element) -> None:
-    """Remove an element from a spec on either engine's MuJoCo (3.5 and 3.3)."""
+    """Remove an element from a spec on either engine's MuJoCo (4.2 and 3.3)."""
     if hasattr(spec, "delete"):
         spec.delete(element)
     elif isinstance(element, mujoco.MjsBody) and hasattr(spec, "detach_body"):
