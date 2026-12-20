@@ -115,7 +115,7 @@
                     <geom class="visual" mesh="motor_7" material="rs_motor_black" />
                     <geom class="collision" mesh="gripper_end" />
                     <body name="gripper_left" pos="-0.041939 -7.3385E-05 0" quat="0.499998163397 0.499999999997 -0.499999999997 0.500001836603" gravcomp="1">
-                      <joint name="gripper_joint1" type="slide" axis="0 0 1" range="0 0.05" damping="31250" actuatorfrcrange="-500 500" />
+                      <joint name="gripper_joint1" type="slide" axis="0 0 1" range="0 0.05" damping="31250" armature="7.8125" actuatorfrcrange="-500 500" />
                       <inertial pos="-0.00218008703135955 0.0187090355934181 0.00932188568692145" mass="0.0752" fullinertia="1.09877964176176E-05 9.50146036720166E-06 9.30779991911125E-06 0 0 0" />
                       <geom class="visual" mesh="pla_left" material="rs_pla_black" />
                       <geom class="visual" mesh="cnc_left" material="rs_anodized_silver" />
@@ -126,7 +126,7 @@
                       <geom class="finger" mesh="colored_right_finger_travel_stop_yellow" pos="-1.54050548823e-07 -0.041939000269 -7.32309494507e-05" quat="0.499998163397 -0.499999999997 0.499999999997 -0.500001836603" />
                     </body>
                     <body name="gripper_right" pos="-0.041939 7.3385E-05 0" quat="0.499998163397 -0.499999999997 -0.499999999997 -0.500001836603" gravcomp="1">
-                      <joint name="gripper_joint2" type="slide" axis="0 0 1" range="0 0.0715" damping="31250" actuatorfrcrange="-500 500" />
+                      <joint name="gripper_joint2" type="slide" axis="0 0 1" range="0 0.0715" damping="31250" armature="7.8125" actuatorfrcrange="-500 500" />
                       <inertial pos="0.00218008703135955 -0.018709035593418 0.00932188568692151" mass="0.0752" fullinertia="1.09877964176176E-05 9.50146036720166E-06 9.30779991911125E-06 0 0 0" />
                       <geom class="visual" mesh="pla_right" material="rs_pla_black" />
                       <geom class="visual" mesh="cnc_right" material="rs_anodized_silver" />
@@ -161,7 +161,7 @@
     <exclude body1="gripper_left" body2="gripper_right" />
   </contact>
   <tendon>
-    <fixed name="gripper" armature="0.001">
+    <fixed name="gripper">
       <joint joint="gripper_joint1" coef="62.5" />
       <joint joint="gripper_joint2" coef="62.5" />
     </fixed>

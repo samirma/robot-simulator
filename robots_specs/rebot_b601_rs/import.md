@@ -156,9 +156,12 @@ The URDF models the fingers as two independent prismatic joints and has no `<mim
 * gives each finger slide the gripper's MIT kd 4 N·m·s/rad as seen through the pinion,
   `damping` = kd / (2 r²) = 31250 N·s/m (both racks share the pinion: kd·θ̇² = c·(ẋ₁² + ẋ₂²)
   with ẋ = r·θ̇);
-* gives the tendon the RS-00's inertia at its output shaft, `armature` 0.001 kg·m² (the
-  tendon's length is the motor angle): what a closing finger carries, 0.001 / r² = 15.6 kg at
-  the fingers, where each finger's own mass is 0.075 kg;
+* gives each finger slide the RS-00's inertia at its output shaft, J = 0.001 kg·m², the same
+  way: `armature` = J / (2 r²) = 7.8125 kg (J·θ̇² = a·(ẋ₁² + ẋ₂²) with ẋ = r·θ̇), so the closing
+  fingers together carry J / r² = 15.6 kg, where each finger's own mass is 0.075 kg. The
+  inertia is not the tendon's `armature`: the tendon spans the two finger branches, and MuJoCo
+  does not model an armature's coupling across branches (it warns, and the fingers carried
+  7.96 kg instead of 15.8 kg);
 * keeps the URDF finger `effort` 500 as each finger joint's `actuatorfrcrange` (N). Through the
   pinion that caps the grip at a motor-equivalent 2 r · 500 N = 8 N·m, below the RS-00's
   14 N·m (875 N per finger); ros2.yml records the URDF value as having no motor counterpart.
@@ -402,7 +405,7 @@ The boot's `robot_description` is the URDF passed through `rviz_urdf_compat.py`
 | Finger contact friction, condim 4 | `1 0.005 0.0001` | **estimate** (below) |
 | Finger contact stiffness | `solref 0.004 1`, `solimp 0.95 0.99 0.001`, `priority 1` | **estimate** (below) |
 | Link contact | convex hulls of the URDF collision meshes, MuJoCo default contact parameters; self-collision except Seeed's excluded body pairs (A4) | URDF meshes; the hull is MuJoCo's approximation; the excluded pairs manufacturer (Seeed's MuJoCo scene) |
-| Rotor inertia (armature) | joint1–joint3 0.012 kg·m², joint4–joint6 0.001 kg·m², the gripper tendon 0.001 kg·m² | manufacturer: RobStride's RS series specification, the RS-06's and RS-00's inertia at the output shaft |
+| Rotor inertia (armature) | joint1–joint3 0.012 kg·m², joint4–joint6 0.001 kg·m², each finger slide 0.001 / (2 r²) = 7.8125 kg | manufacturer: RobStride's RS series specification, the RS-06's and RS-00's inertia at the output shaft |
 | Joint friction | none | missing in the pinned sources; **estimate** 0 |
 | Simulated motors: power-off damping, holding before enable, PP / CSP / velocity profiles, unstated power-up values, faults, readings, 250 Hz bus sampling | the simulator's drop-in `motorbridge` | **estimate** (below); RobStride ranges and stated parameter defaults from motorbridge (source) |
 | Payload 2.5 kg, reach 754 mm, repeatability < 0.2 mm | not model parameters | manufacturer ([`README.md` L153-L157](https://github.com/Seeed-Projects/reBot-DevArm/blob/0dfb49b85bc146eb3741f414be9dd2b1662345e8/README.md#L153-L157)); the repeatability is `ros2.yml`'s end-effector tolerance |

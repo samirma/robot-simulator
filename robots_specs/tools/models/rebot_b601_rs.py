@@ -249,6 +249,10 @@ def fill_link(body, lname):
                 "range": f"{lim.get('lower')} {lim.get('upper')}",
                 # the motor's MIT kd seen at each finger (two racks share it): kd / (2 r^2)
                 "damping": fmt([GRIPPER_KD / (2 * PINION_R ** 2)]),
+                # and its rotor inertia, the same way: J / (2 r^2) on each finger (a tendon's
+                # armature across the two finger branches is half lost: MuJoCo does not model
+                # the coupling of an armature on a tendon spanning several branches)
+                "armature": fmt([MOTOR_INERTIA[MOTOR[GRIPPER]] / (2 * PINION_R ** 2)]),
                 "actuatorfrcrange": f"-{lim.get('effort')} {lim.get('effort')}"})
         elif jt != "fixed":
             sys.exit(f"unhandled joint type {jt}")
@@ -275,10 +279,9 @@ contact = ET.SubElement(root, "contact")
 for b1, b2 in SELF_COLLISION_EXCLUDE:
     ET.SubElement(contact, "exclude", body1=b1, body2=b2)
 
-# rack and pinion: both fingers move together; tendon length = motor angle in command units, so
-# the motor's output inertia is the tendon's armature (per command unit squared)
-tendon = ET.SubElement(ET.SubElement(root, "tendon"), "fixed", name=GRIPPER,
-                       armature=fmt([MOTOR_INERTIA[MOTOR[GRIPPER]] * GRIPPER_UNIT_RAD ** 2]))
+# rack and pinion: both fingers move together; tendon length = motor angle in command units
+# (the motor's output inertia is on the finger slides, above)
+tendon = ET.SubElement(ET.SubElement(root, "tendon"), "fixed", name=GRIPPER)
 coef = 1.0 / (2 * PINION_R * GRIPPER_UNIT_RAD)
 for jn in FINGERS:
     ET.SubElement(tendon, "joint", joint=jn, coef=fmt([coef]))
