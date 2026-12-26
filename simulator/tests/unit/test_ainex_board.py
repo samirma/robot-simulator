@@ -407,3 +407,45 @@ def test_the_gyro_reports_the_turn_since_the_last_sample_taken_at_the_simulation
     board._on_state({"joints": {}, "imu": {"imu_link": {"accel": [0.0, 0.0, 9.80665], "gyro": [0.0, 0.0, 0.3],
                                                        "quat": [1.0, 0.0, 0.0, 0.0]}}}, b"")
     assert board.get_imu() is not None and board.taken is None      # no simulated time: nothing to integrate from
+
+
+def test_a_sample_taken_while_the_next_report_is_computed_leaves_its_rates_right(monkeypatch):
+    """The node polls on its own thread. A poll that falls while a report is being computed
+    waits for it: it neither leaves that report a 0/0 rate, when both are of the same
+    simulated instant (one NaN stays in the vendor's IMU filter), nor a turn counted twice."""
+    import math
+    import threading
+
+    Thread = threading.Thread       # `_board` stands in for it, so that no servo loop runs
+    ainex_board, board = _board(monkeypatch)
+    board.enable_reception(True)
+
+    def state(yaw, t):
+        h = math.radians(yaw) / 2
+        return {"joints": {}, "sim_time": t, "imu": {"imu_link": {
+            "accel": [0.0, 0.0, 9.80665], "gyro": [0.0, 0.0, 0.0], "quat": [math.cos(h), 0.0, 0.0, math.sin(h)]}}}
+
+    turn_between, polls, got = ainex_board.turn_between, [], []
+
+    def polled_meanwhile(q0, q1):
+        turn = turn_between(q0, q1)
+        poll = Thread(target=lambda: got.append(board.get_imu()))
+        poll.start()
+        poll.join(0.2)
+        polls.append(poll)
+        return turn
+
+    for later in ((1.0, 0.01), (2.0, 0.02)):    # the pending report's instant, then a later one
+        board.taken = None
+        board._on_state(state(0.0, 0.0), b"")
+        board.get_imu()
+        board._on_state(state(1.0, 0.01), b"")
+        monkeypatch.setattr(ainex_board, "turn_between", polled_meanwhile)
+        board._on_state(state(*later), b"")
+        monkeypatch.setattr(ainex_board, "turn_between", turn_between)
+        polls[-1].join(5)
+        got.append(board.get_imu())
+        samples = [s for s in got if s is not None]
+        got.clear()
+        assert all(math.isfinite(v) for s in samples for v in s)
+        assert abs(sum(s[5] for s in samples) - 100.0) < 1e-6   # one take, at 100 deg/s

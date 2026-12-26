@@ -198,6 +198,10 @@ class Board(Outputs):
         # sample is replaced by each newer one, so the node never takes a stale sample
         self.imu_q: queue.Queue = queue.Queue(maxsize=1)
         self.taken = None                  # (quat, sim_time) of the last sample the node took
+        # a report is computed from `taken` and queued in one step against the node's take:
+        # a take in between left it the turn since an older sample, or 0/0 (a NaN rate) when
+        # both reports were of the same simulated instant, which the vendor's filter keeps
+        self.imu_lock = threading.Lock()
         self.pace, self.clock = 1.0, []    # simulated s per wall s; (wall, sim) of recent samples
         self.have = threading.Event()
         self.link.subscribe("state", IMU_REPORT_HZ, self._on_state, joints=True,
@@ -228,18 +232,16 @@ class Board(Outputs):
             (w0, s0), (w1, s1) = self.clock[0], self.clock[-1]
             if w1 - w0 >= 0.2 * PACE_WINDOW:
                 self.pace = min(1.0, max(0.0, (s1 - s0) / (w1 - w0)))
-        rate = imu["gyro"]
-        if self.taken is not None and t is not None and t > self.taken[1]:
-            rate = self.pace * turn_between(self.taken[0], imu["quat"]) / (t - self.taken[1])
-        gx, gy, gz = (math.degrees(g) for g in rate)
         field = np.array(common.world_to_sensor(imu["quat"], MAG_FIELD_T))
         mx, my, mz = (float(v) for v in self.mag_inv @ (field - self.mag_b))
-        item = ((ax, ay, az, gx, gy, gz, mx, my, mz), (imu["quat"], t))
-        try:
-            self.imu_q.put_nowait(item)
-        except queue.Full:
+        with self.imu_lock:
+            rate = imu["gyro"]
+            if self.taken is not None and t is not None and t > self.taken[1]:
+                rate = self.pace * turn_between(self.taken[0], imu["quat"]) / (t - self.taken[1])
+            gx, gy, gz = (math.degrees(g) for g in rate)
+            item = ((ax, ay, az, gx, gy, gz, mx, my, mz), (imu["quat"], t))
             try:
-                self.imu_q.get_nowait()
+                self.imu_q.get_nowait()     # the pending sample, replaced by this newer one
             except queue.Empty:
                 pass
             self.imu_q.put_nowait(item)
@@ -440,13 +442,14 @@ class Board(Outputs):
     def get_imu(self):
         if not self.enable_recv:
             return None
-        try:
-            sample, self.taken = self.imu_q.get_nowait()
-        except queue.Empty:
-            return None
-        if self.taken[1] is None:
-            self.taken = None
-        return sample
+        with self.imu_lock:
+            try:
+                sample, self.taken = self.imu_q.get_nowait()
+            except queue.Empty:
+                return None
+            if self.taken[1] is None:
+                self.taken = None
+            return sample
 
     def get_battery(self):
         if not self.enable_recv:
