@@ -467,17 +467,26 @@ def build_kitchen_arena(layout: int, style: int, seed: int = 0, objects: bool = 
     return arena, mujoco.MjSpec.from_string(task.get_xml())
 
 
+#: CG's iteration limit in RoboCasa scenes on MuJoCo 3.3.1, whose default is 100. Of the steps in
+#: which the ROSMASTER X3 Plus holds a 15 g pepper mill, half need more than 100 iterations, 1 %
+#: more than about 550 and 0.04 % more than 1000; cut off at 100 the object flew off or the
+#: state diverged. A solve that has converged stops by itself, whatever the limit.
+CG_ITERATIONS = 1000
+
+
 def solve_by_island(spec) -> None:
     """Have MuJoCo solve each island of touching bodies on its own (spec §2.1). RoboCasa v1.0 pins MuJoCo 3.3.1, whose default solver takes every contact of
     the scene as one problem: RoboCasa's lightest objects (a 1.2 g straw and sugar cube, 3-7 g
     shrimp and marshmallows) came off their first contacts with the counters at metres per
     second and knocked the others over. From 3.3.6 on MuJoCo solves by island by default
     (MolmoSpaces runs 4.2.0); on 3.3.1 that is the island flag, which works with the CG
-    solver. Nothing else of the scene changes."""
+    solver -- given the iterations it needs to converge on a light object in a gripper
+    (`CG_ITERATIONS`). Nothing else of the scene changes."""
     import mujoco
 
     if hasattr(mujoco.mjtEnableBit, "mjENBL_ISLAND"):   # MuJoCo < 3.3.6: islands are opt-in
         spec.option.solver = mujoco.mjtSolver.mjSOL_CG
+        spec.option.iterations = max(spec.option.iterations, CG_ITERATIONS)
         spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ISLAND)
 
 

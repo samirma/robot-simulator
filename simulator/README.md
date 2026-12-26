@@ -125,8 +125,10 @@ own kitchen objects on its counters:
     still under MuJoCo 3.3.6 and later (MolmoSpaces runs 4.2.0), which solve by constraint
     island by default, and unstable again there with islands disabled. So a RoboCasa scene
     is solved by island (`scenes.solve_by_island`: on 3.3.1 the island flag, which works
-    with the CG solver). Timestep, cone, `impratio` and the objects' own figures are
-    RoboCasa's.
+    with the CG solver, its iteration limit raised from 100 to 1000: a gripper holding a
+    15 g object needs up to several hundred to converge, and cut off at 100 the object flew
+    out or the physics diverged). Timestep, cone, `impratio` and the objects' own figures
+    are RoboCasa's.
   * An object that cannot stand still upright -- a dish brush or whisk set on its end tips
     over, a marshmallow keeps rolling -- is drawn again: `robocasa_objects.stands_still`
     sets each candidate alone on a flat top the way the counters get it, under the scene's
