@@ -161,12 +161,12 @@ def test_sensor_button_stream_follows_enable(make_node):
     assert len(pub.sent) == 2
 
 
-def test_the_detectors_are_the_vendors_nodes(monkeypatch):
-    """/color_detection and /face_detect are start.launch's color_detection_node.py and
-    face_detect_node.py, run unchanged; the wire simulates no detector behaviour of its
-    own. The colour detector's lab_config.yaml (in no pinned source) is written before the
-    graph starts with the structure the node reads -- lab_config['lab']['Mono'] -- and no
-    colour name in it; the face detector runs with the image's pinned mediapipe on its path."""
+def test_the_colour_detector_is_the_vendors_node(monkeypatch):
+    """/color_detection is start.launch's color_detection_node.py, run unchanged; the wire
+    simulates no detector behaviour of its own. Its lab_config.yaml (in no pinned source) is
+    written before the graph starts with the structure the node reads --
+    lab_config['lab']['Mono'] -- and no colour name in it. /face_detect is an optional
+    feature of the record: nothing of it is served."""
     import subprocess
 
     import yaml
@@ -176,17 +176,18 @@ def test_the_detectors_are_the_vendors_nodes(monkeypatch):
     import registry
     from robots import ainex
 
-    plan = ainex.plan(registry.get("ainex"), common.interface(registry.get("ainex")), {})
+    iface = common.interface(registry.get("ainex"))
+    plan = ainex.plan(registry.get("ainex"), iface, {})
     procs = dict(plan.procs)
-    for node, script in (("/color_detection", "color_detection/color_detection_node.py"),
-                         ("/face_detect", "face_detect/face_detect_node.py")):
-        assert node not in ainex.BEHAVIOURS
-        cmd = procs[node]
-        assert cmd[:2] == ["bash", "-c"] and "ros1_node.py" not in cmd[2]
-        assert f"exec python3 $(rospack find ainex_example)/scripts/{script} " \
-               f"__name:={node[1:]}" in cmd[2]
-    assert f"export PYTHONPATH={ainex.MEDIAPIPE}:$PYTHONPATH;" in procs["/face_detect"][2]
-    assert "PYTHONPATH" not in procs["/color_detection"][2]
+    assert "/color_detection" not in ainex.BEHAVIOURS
+    cmd = procs["/color_detection"]
+    assert cmd[:2] == ["bash", "-c"] and "ros1_node.py" not in cmd[2]
+    assert "exec python3 $(rospack find ainex_example)/scripts/color_detection/" \
+           "color_detection_node.py __name:=color_detection" in cmd[2]
+    face = [r for kind in ("nodes", "topics", "services", "parameters") for r in iface[kind]
+            if r["name"].split("/")[1] == "face_detect"]
+    assert len(face) == 8 and all(r.get("optional") is True for r in face)
+    assert "/face_detect" not in procs
     [write] = [s for s in plan.prepare if str(ainex.LAB_CONFIG) in s]
     out = subprocess.run(["bash", "-c", write.replace(str(ainex.LAB_CONFIG), "/dev/stdout")
                           .replace(f"mkdir -p {ainex.LAB_CONFIG.parent} && ", "")],

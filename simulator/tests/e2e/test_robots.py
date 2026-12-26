@@ -875,58 +875,45 @@ def count(rb, topic, seconds, **kw) -> int:
     return len(collect(rb, topic, seconds, **kw))
 
 
-#: face_detect_node.py's run loop holds the node's lock while it waits for a frame and while
-#: it sleeps (#L110-L154), so a service of the node -- and an /app call that makes one --
-#: answers only once the loop happens to let the lock go: 0.2 s to 102 s measured on the
-#: simulated wire, the vendor node run unchanged
-FACE_DETECT_WAIT_S = 300.0
-
-
-def detection_problems(node: str, found: list) -> list:
-    """/object/pixel_coords while a detector runs: one ObjectsInfo per frame. The colour
-    detector, asked for no colour, finds none; the face detector reports each face it finds
-    as face_detect_node.py builds it (#L129-L136: label 'face', type 'rect', the 640 x 480
-    image size), what it finds being the scene's content."""
+def detection_problems(found: list) -> list:
+    """/object/pixel_coords while /color_detection runs: one ObjectsInfo per frame, with no
+    object in it, as the wire's lab_config holds no colour name for it to find."""
     if not found:
-        return [f"{node}: no /object/pixel_coords while detection ran, recorded one per frame"]
+        return ["/color_detection: no /object/pixel_coords while detection ran, recorded one "
+                "per frame"]
     objs = [o for m in found for o in m.get("data") or []]
-    if node == "/color_detection":
-        return [f"/color_detection asked for no colour reported {objs[:2]}"] if objs else []
-    bad = [o for o in objs if (o.get("label"), o.get("type"), o.get("width"),
-                               o.get("height")) != ("face", "rect", 640, 480)]
-    return [f"/face_detect reported {bad[:2]}, recorded label face, type rect, 640 x 480"] \
-        if bad else []
+    return [f"/color_detection with no colour to find reported {objs[:2]}"] if objs else []
 
 
 def ainex_app_modes(rb, sim_port) -> list:
-    """app_node.py's modes (ros.yml /app/enter, /app/set_running): face_detect (6) turns the
-    head to (500, 630) pulses; set_running true starts its detection (/object/pixel_coords
+    """app_node.py's modes (ros.yml /app/enter, /app/set_running): color_detect (3) turns the
+    head to (500, 550) pulses; set_running true starts its detection (/object/pixel_coords
     with every frame, `detection_problems`) and false stops it; 0 is idle. The head is put
     back after."""
     out = []
     t_head = motion.tol("ainex", "head joint")["absolute"]
     per_rad = 1000.0 / math.radians(240.0)
     try:
-        reply = rb.call("/app/enter", {"data": 6}, timeout=FACE_DETECT_WAIT_S)
+        reply = rb.call("/app/enter", {"data": 3}, timeout=20)
         out += typed(rb, "ainex", "service_response", "/app/enter", reply)
         if reply.get("success") is not True:
-            out.append(f"/app/enter 6 answered {reply}, app_node answers success true")
+            out.append(f"/app/enter 3 answered {reply}, app_node answers success true")
         dirs = motion.joint_directions("ainex")
-        want = {"head_pan": 0.0, "head_tilt": dirs["head_tilt"] * (630 - 500) / per_rad}
+        want = {"head_pan": 0.0, "head_tilt": dirs["head_tilt"] * (550 - 500) / per_rad}
         err = motion.wait_joints(sim_port, "ainex", want, t_head, 4)
         if max(err.values()) > t_head:
-            out.append(f"/app/enter 6: the head is {err} rad off the face_detect pose")
-        reply = rb.call("/app/set_running", {"data": True}, timeout=FACE_DETECT_WAIT_S)
+            out.append(f"/app/enter 3: the head is {err} rad off the color_detect pose")
+        reply = rb.call("/app/set_running", {"data": True}, timeout=20)
         if reply.get("success") is not True:
-            out.append(f"/app/set_running true in face_detect answered {reply}")
+            out.append(f"/app/set_running true in color_detect answered {reply}")
         found = collect(rb, "/object/pixel_coords", 2.0)
-        rb.call("/app/set_running", {"data": False}, timeout=FACE_DETECT_WAIT_S)
-        out += detection_problems("/face_detect", found)
+        rb.call("/app/set_running", {"data": False}, timeout=20)
+        out += detection_problems(found)
         time.sleep(0.3)
         if count(rb, "/object/pixel_coords", 1.0):
             out.append("/object/pixel_coords still published after /app/set_running false")
     finally:
-        reply = rb.call("/app/enter", {"data": 0}, timeout=FACE_DETECT_WAIT_S)
+        reply = rb.call("/app/enter", {"data": 0}, timeout=20)
         if reply.get("success") is not True:
             out.append(f"/app/enter 0 answered {reply}")
         for joint in ("pan", "tilt"):
@@ -941,13 +928,13 @@ def ainex_app_modes(rb, sim_port) -> list:
 def ainex_app_nodes(port, sim_port) -> list:
     """The recorded behaviour of the AiNex's app and sensor nodes: /app/set_running false
     stops the gait and answers success false (app_node.py answers the request's data);
-    /app/enter 6 (face_detect) answers success and turns the head to the mode's pulses
-    (500, 630); set_running true there starts /face_detect, whose /object/pixel_coords then
+    /app/enter 3 (color_detect) answers success and turns the head to the mode's pulses
+    (500, 550); set_running true there starts /color_detection, whose /object/pixel_coords then
     comes with every frame (`detection_problems`), and set_running false stops it;
     /app/enter 0 returns to idle; /sensor/button/enable gates
     /sensor/button/get_button_state (a released button reads true); /color_detection/enter
-    and /face_detect/enter start their image_result (rgb8, labelled with the node's name),
-    and <node>/start and <node>/stop start and stop /object/pixel_coords."""
+    starts its image_result (rgb8, labelled with the node's name), and its start and stop
+    services start and stop /object/pixel_coords."""
     out = []
     iface = wirecheck.interface("ainex")
     ex = motion_row(iface, "walk")["command"]["example"]
@@ -986,24 +973,24 @@ def ainex_app_nodes(port, sim_port) -> list:
         elif any(m.get("data") is not True for m in states):
             out.append(f"/sensor/button/get_button_state reads {states[-1]} with the button "
                        f"released (the pull-up pin reads true)")
-        for node in ("/color_detection", "/face_detect"):
-            rb.call(f"{node}/enter", {}, timeout=FACE_DETECT_WAIT_S)
+        for node in ("/color_detection",):
+            rb.call(f"{node}/enter", {}, timeout=20)
             try:
                 frames = collect(rb, f"{node}/image_result", 3.0, throttle_rate=1000,
                                  queue_length=1)
                 if count(rb, "/object/pixel_coords", 1.0):
                     out.append(f"/object/pixel_coords published after {node}/enter alone")
-                rb.call(f"{node}/start", {}, timeout=FACE_DETECT_WAIT_S)
+                rb.call(f"{node}/start", {}, timeout=20)
                 found = collect(rb, "/object/pixel_coords", 1.5)
-                rb.call(f"{node}/stop", {}, timeout=FACE_DETECT_WAIT_S)
+                rb.call(f"{node}/stop", {}, timeout=20)
                 for m in found[-1:]:
                     out += typed(rb, "ainex", "message", "/object/pixel_coords", m)
                 time.sleep(0.3)
-                out += detection_problems(node, found)
+                out += detection_problems(found)
                 if count(rb, "/object/pixel_coords", 1.0):
                     out.append(f"/object/pixel_coords still published after {node}/stop")
             finally:
-                rb.call(f"{node}/exit", {}, timeout=FACE_DETECT_WAIT_S)
+                rb.call(f"{node}/exit", {}, timeout=20)
             # the recorded frame (the node's name string)
             want = next(t for t in iface["topics"]
                         if t["name"] == f"{node}/image_result").get("frame_id")

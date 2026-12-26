@@ -4,12 +4,12 @@ downloading the outer archive.
 
     fetch_drive_zip_members.py --drive-id ID --outer-bytes N \
         --member yahboomcar_ws.zip --member-sha256 HEX --cache FILE \
-        --dest DIR  REL [REL ...]
+        --dest DIR  [REL ...]
 
 The outer zip's central directory is read with HTTP Range requests, then only the
 member's own bytes are range-downloaded, verified against --member-sha256 and kept at
 --cache (so a second run downloads nothing). Each REL (a path inside the member) is
-extracted to <dest>/<REL>. Standard library only.
+extracted to <dest>/<REL>; with none, only the cache is filled. Standard library only.
 """
 import argparse
 import hashlib
@@ -178,7 +178,7 @@ def main():
     p.add_argument("--member-sha256", required=True)
     p.add_argument("--cache", required=True)
     p.add_argument("--dest", required=True)
-    p.add_argument("files", nargs="+")
+    p.add_argument("files", nargs="*")
     a = p.parse_args()
 
     if os.path.isfile(a.cache) and sha256_file(a.cache) == a.member_sha256:

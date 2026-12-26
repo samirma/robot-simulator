@@ -59,6 +59,12 @@ class Robot:
     def folder_path(self) -> Optional[Path]:
         return self.path(self.folder)
 
+    def named_files(self) -> List[str]:
+        """The files of the robot's folder that its robot file gives a bullet of their own
+        (URDF, model, interface, boot robot_description, action groups)."""
+        paths = [_code(v) or "" for v in self.fields.values() if v.startswith("`")]
+        return [p for p in paths if p.startswith(self.folder) and p != self.folder]
+
     def model_path(self) -> Optional[Path]:
         """The MJCF the simulator compiles: the official MJCF where the robot folder's
         `model.xml` does not supersede it, else the derived `model.xml`."""
@@ -194,7 +200,7 @@ def missing_files(robot: Robot) -> List[str]:
     """Required files of this robot that are not on disk."""
     missing: List[str] = []
     need: List[Path] = []
-    for rel in (robot.urdf, robot.mjcf, robot.ros_file):
+    for rel in (robot.urdf, robot.mjcf, robot.ros_file, *robot.named_files()):
         if rel:
             need.append(REPO_ROOT / rel)
     model = robot.model_path()

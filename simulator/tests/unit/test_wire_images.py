@@ -5,9 +5,12 @@ PyPI package by its exact version and sha256, and the stock nodes the boots run 
 releases the robot specification records. A changed
 image definition is a new image tag, so spawn.sh rebuilds it."""
 
+import hashlib
 import re
 import shutil
+import sys
 import types
+import zipfile
 
 import pytest
 
@@ -200,6 +203,54 @@ def test_a_changed_image_definition_is_rebuilt(docker_dir, layer):
     layerfile.write_text(layerfile.read_text() + "LABEL org.rsim.test=1\n")
     base3, top3 = tags()
     assert base3 == base2 and top3 not in (top, top2)
+
+
+@pytest.fixture
+def vendor(tmp_path, monkeypatch):
+    """A small pinned archive, an empty fetch cache, and a context.json whose `fetch` copies
+    `served` (the archive, unless a test changes it) into the cache."""
+    good = tmp_path / "good.zip"
+    with zipfile.ZipFile(good, "w") as z:
+        z.writestr("ws/src/pkg/package.xml", "<package/>")
+        z.writestr("ws/src/other/file", "not wanted")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    served, archive = tmp_path / "served.zip", tmp_path / "cache" / "ws.zip"
+    archive.parent.mkdir()
+    shutil.copy(good, served)
+    copy = ("import os, shutil, sys\n"
+            "if os.path.exists(sys.argv[1]): shutil.copy(sys.argv[1], sys.argv[2])")
+    item = {"archive": "ws.zip", "sha256": hashlib.sha256(good.read_bytes()).hexdigest(),
+            "prefix": "ws/src/pkg/", "dest": "vendor/pkg",
+            "fetch": [sys.executable, "-c", copy, str(served), str(archive)]}
+    return {"extract": [item]}, tmp_path / "ctx", archive, served
+
+
+@pytest.mark.parametrize("cached", [None, b"a truncated zip"], ids=["missing", "corrupt"])
+def test_a_missing_or_corrupt_vendor_archive_is_fetched_again(vendor, cached):
+    spec, ctx, archive, _ = vendor
+    if cached is not None:
+        archive.write_bytes(cached)
+    spawn._vendor_files(spec, ctx)
+    assert [p.name for p in ctx.rglob("*") if p.is_file()] == ["package.xml"]
+
+
+def test_a_verified_vendor_archive_is_not_fetched(vendor):
+    spec, ctx, archive, served = vendor
+    shutil.copy(served, archive)
+    spec["extract"][0]["fetch"] = ["/nonexistent/fetch"]      # would raise if run
+    spawn._vendor_files(spec, ctx)
+    assert (ctx / "vendor/pkg/package.xml").is_file()
+
+
+@pytest.mark.parametrize("fetched", [None, b"other bytes"], ids=["nothing", "mismatch"])
+def test_a_vendor_archive_that_stays_unverified_is_refused(vendor, fetched):
+    spec, ctx, _, served = vendor
+    served.unlink()
+    if fetched is not None:
+        served.write_bytes(fetched)
+    with pytest.raises(spawn.Refusal, match="run.sh setup"):
+        spawn._vendor_files(spec, ctx)
+    assert not ctx.exists()
 
 
 #: The stock packages the wires run, and the client libraries they run on, by the record source

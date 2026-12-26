@@ -9,7 +9,10 @@
 Each one comes from its robot's pinned source (SOURCES below, the revisions recorded in
 the robot files robots_specs/<id>.md): a sparse, blobless git checkout at the pinned commit,
 or, for the ROSMASTER X3 PLUS, range reads of the one nested zip it needs from Yahboom's
-pinned Google Drive archive. MuJoCo reads no COLLADA and no STL over 200000 faces, so
+pinned Google Drive archive. That nested zip stays in the fetch cache, where spawn.sh takes
+the robot's vendor packages from it, so it is fetched again whenever it is missing or does
+not match its sha256, even when every mesh is in place (`--check` looks at the meshes
+only). MuJoCo reads no COLLADA and no STL over 200000 faces, so
 some files are also derived, deterministically and with the standard library only, under
 `<id>/derived_meshes/` (same relative path); the derived files are in the manifest too:
 
@@ -181,20 +184,28 @@ def fetch_git(key: str, wanted: dict[str, str], stage: Path) -> None:
         shutil.copyfile(f, dst)
 
 
+def drive_archive(key: str) -> Path:
+    """Where the source's nested zip is kept in the fetch cache."""
+    return CACHE / "drive" / DRIVE[key]["drive_id"] / DRIVE[key]["member"]
+
+
 def fetch_drive(key: str, wanted: dict[str, str], stage: Path) -> None:
+    """Extract upstream paths {upstream: staged rel} from the source's nested zip into stage,
+    fetching the zip first when the cache does not hold it verified (`wanted` may be empty)."""
     d = DRIVE[key]
+    archive = drive_archive(key)
     tool = Path(__file__).resolve().parent / "fetch_drive_zip_members.py"
     tmp = stage / f".{key}"
     cmd = [sys.executable, str(tool), "--drive-id", d["drive_id"],
            "--outer-bytes", str(d["outer_bytes"]), "--member", d["member"],
            "--member-sha256", d["member_sha256"],
-           "--cache", str(CACHE / "drive" / d["drive_id"] / d["member"]),
+           "--cache", str(archive),
            "--dest", str(tmp), *wanted]
     if subprocess.run(cmd).returncode:
         raise Refused(
             f"cannot fetch from the {key} archive. Alternatively download "
             f"https://drive.google.com/file/d/{d['drive_id']} by hand, take {d['member']} out of "
-            f"it and put it at {CACHE / 'drive' / d['drive_id'] / d['member']} (it is verified "
+            f"it and put it at {archive} (it is verified "
             f"against sha256 {d['member_sha256']}), then run this again")
     for up, rel in wanted.items():
         dst = stage / rel
@@ -506,11 +517,16 @@ def main(argv=None) -> int:
         print(f">> {len(entries) - len(bad)}/{len(entries)} file(s) match robots_specs/meshes.sha256")
         return 1 if bad else 0
 
+    robots = {robot_of(p) for p in entries}
+    archives = {key for rid, _, key, _ in SOURCES if rid in robots and key in DRIVE}
+    stale = sorted(key for key in archives
+                   if sha256(drive_archive(key)) != DRIVE[key]["member_sha256"])
+
     for p in bad:                       # never leave an unverified file in place
         if (SPECS / p).exists():
             log(f"removing mismatched robots_specs/{p}")
             (SPECS / p).unlink()
-    if not bad:
+    if not bad and not stale:
         log(f"{len(entries)} file(s) up to date")
         return 0
 
@@ -527,7 +543,8 @@ def main(argv=None) -> int:
                 if sha256(SPECS / o[1]) != manifest[o[1]]:
                     need.add(o[1])
                     origins.setdefault(o[1], origin_of(o[1]))
-        by_source: dict[str, dict[str, str]] = {}
+        # A missing or mismatching archive is fetched even when no mesh is wanted from it.
+        by_source: dict[str, dict[str, str]] = {key: {} for key in stale}
         for p in sorted(need):
             o = origins[p]
             if o[0] == "fetch":
@@ -535,7 +552,8 @@ def main(argv=None) -> int:
         # One source at a time: fetch into the stage, verify, and only then move in. A
         # source that fails or mismatches keeps nothing; the others still complete.
         for key, files in by_source.items():
-            log(f"{key}: fetching {len(files)} file(s)")
+            archive = f"{DRIVE[key]['member']} and " if key in stale else ""
+            log(f"{key}: fetching {archive}{len(files)} file(s)")
             try:
                 (fetch_drive if key in DRIVE else fetch_git)(key, files, stage)
             except SystemExit:
@@ -576,7 +594,7 @@ def main(argv=None) -> int:
         per_robot: dict[str, int] = {}
         for p in still:
             per_robot[robot_of(p)] = per_robot.get(robot_of(p), 0) + 1
-        raise Refused("\n  ".join(["robot meshes are incomplete; no unverified file was kept:"]
+        raise Refused("\n  ".join(["robot files are incomplete; no unverified file was kept:"]
                                   + failed + [f"robots_specs/{r}/: {n} file(s) missing"
                                               for r, n in sorted(per_robot.items())]))
     log(f"{len(entries)} file(s) verified against robots_specs/meshes.sha256")

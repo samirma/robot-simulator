@@ -174,25 +174,35 @@ def ensure_image(robot: registry.Robot) -> str:
     return tag
 
 
+def _sha256(path: Path) -> str | None:
+    """The file's sha256, or None when there is no such file."""
+    if not path.is_file():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _vendor_files(spec: dict, ctx: Path) -> None:
     """Extract pinned vendor files into a build context from their verified archive (in
-    the robots_specs fetch cache; fetched there first when missing)."""
+    the robots_specs fetch cache; fetched there first when missing or not matching)."""
     import zipfile
 
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     for item in spec.get("extract", []):
         archive = cache / item["archive"]
-        if not archive.is_file() and item.get("fetch"):
+        digest = _sha256(archive)
+        if digest != item["sha256"] and item.get("fetch"):
             subprocess.run(item["fetch"], cwd=str(REPO_ROOT), check=False)
-        if not archive.is_file():
+            digest = _sha256(archive)
+        if digest is None:
             raise Refusal(f"the pinned archive {archive.name} is not available (run "
                           "simulator/<engine>/run.sh setup, which fetches it)")
-        h = hashlib.sha256()
-        with open(archive, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() != item["sha256"]:
-            raise Refusal(f"{archive} does not match its pinned sha256; refusing to use it")
+        if digest != item["sha256"]:
+            raise Refusal(f"{archive} does not match its pinned sha256; refusing to use it (run "
+                          "simulator/<engine>/run.sh setup, which fetches it again)")
         dest = ctx / item["dest"]
         with zipfile.ZipFile(archive) as z:
             for name in z.namelist():

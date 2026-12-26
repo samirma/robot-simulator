@@ -314,7 +314,7 @@ topics:
     type: sensor_msgs/Image
     direction: out
     rate_hz: null
-    optional: false
+    optional: true
     source: "ainex:src/ainex_example/scripts/face_detect/face_detect_node.py#L45"
   - name: /app/image_result
     type: sensor_msgs/Image
@@ -380,19 +380,19 @@ services:
     source: "ainex:src/ainex_example/scripts/color_detection/color_detection_node.py#L57"
   - name: /face_detect/enter
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "ainex:src/ainex_example/scripts/face_detect/face_detect_node.py#L50"
   - name: /face_detect/exit
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "ainex:src/ainex_example/scripts/face_detect/face_detect_node.py#L51"
   - name: /face_detect/start
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "ainex:src/ainex_example/scripts/face_detect/face_detect_node.py#L52"
   - name: /face_detect/stop
     type: std_srvs/Empty
-    optional: false
+    optional: true
     source: "ainex:src/ainex_example/scripts/face_detect/face_detect_node.py#L53"
   - name: /app/enter
     type: ainex_interfaces/SetInt

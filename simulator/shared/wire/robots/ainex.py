@@ -6,9 +6,9 @@ boot's own path /home/ubuntu/ros_ws): /ros_robot_controller (against the simulat
 vendor's gait engine and controller (walking_module.so, kinematics.so), walking with the
 boot's own walking parameters, playing action groups, moving the head; /app (app_node.py
 with its state machine: /app/enter's modes, /app/set_running, the colour picker, the
-heartbeat, its GaitManager and MotionManager); the detectors start.launch runs,
-/color_detection (color_detection_node.py) and /face_detect (face_detect_node.py, with
-mediapipe 0.10.9 pinned by hash, docker/ainex/mediapipe.txt, on its path only); and
+heartbeat, its GaitManager and MotionManager); start.launch's colour detector,
+/color_detection (color_detection_node.py; start.launch's /face_detect is an optional row
+of the record and is not served, so /app's face_detect mode cannot be entered); and
 joystick_control.launch's /joystick_control (joystick_control.py, mapping /joy to walking
 through its GaitManager, against the board's outputs alone, `sim_libs/ainex_board_outputs.py`,
 for the buzzer it sounds). Stock: imu_calib (the vendor's copy), imu_complementary_filter,
@@ -58,8 +58,6 @@ ACTIONS = Path("/home/ubuntu/software/ainex_controller/ActionGroups")
 #: docstring): the structure the node reads (lab_config['lab']['Mono']), no colour name in it
 LAB_CONFIG = Path("/home/ubuntu/software/lab_tool/lab_config.yaml")
 LAB_CONFIG_TEXT = "lab:\n  Mono: {}\n"
-#: where the image installs /face_detect's pinned mediapipe (docker/ainex/mediapipe.txt)
-MEDIAPIPE = "/opt/mediapipe"
 EXAMPLES = "$(rospack find ainex_example)/scripts"
 
 
@@ -106,14 +104,11 @@ def plan(robot, iface, describe):
           f"exec python3 {fakes} ros_robot_controller.ros_robot_controller_sdk="
           "ainex_board_outputs -- $(rospack find ainex_peripherals)/scripts/joystick_control.py "
           "__name:=joystick_control"])
-    # start.launch's detectors, unchanged: the colour detector over a lab_config holding no
-    # colour name, the face detector with the pinned mediapipe on its path
+    # start.launch's colour detector, unchanged, over a lab_config holding no colour name
     p.prepare.append(f"mkdir -p {LAB_CONFIG.parent} && printf '%s' {shlex.quote(LAB_CONFIG_TEXT)}"
                      f" > {LAB_CONFIG}")
     p.add("/color_detection", ["bash", "-c", f"exec python3 {EXAMPLES}/color_detection/"
                                "color_detection_node.py __name:=color_detection"])
-    p.add("/face_detect", ["bash", "-c", f"export PYTHONPATH={MEDIAPIPE}:$PYTHONPATH; exec python3 "
-                           f"{EXAMPLES}/face_detect/face_detect_node.py __name:=face_detect"])
     # start.launch's app node, after the nodes whose services it waits for
     p.add("/app", ["bash", "-c", "export speaker_language=English; "
                    "exec python3 $(rospack find ainex_app)/scripts/app_node.py __name:=app"])

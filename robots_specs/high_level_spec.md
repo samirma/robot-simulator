@@ -51,7 +51,9 @@ the authoritative boot's; a row that exists only when an option of the camera bo
 launch is set is, as for the authoritative boot, marked `optional` and not served. Other
 endpoints that exist only when an optional plugin is installed (one the sources do not show
 on the robot's own image) or through a launch other than the authoritative boot, such as mapping and navigation, need not be recorded; any that
-are recorded are marked `optional`. Each camera's raw image stream is marked as a camera.
+are recorded are marked `optional`. So are the rows of the one feature of an authoritative
+boot this project does not require: the AiNex's face detection (`/face_detect`). Each
+camera's raw image stream is marked as a camera.
 
 ### MuJoCo import and real-hardware fidelity
 

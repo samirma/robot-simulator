@@ -272,6 +272,52 @@ def test_add_and_remove_preserve_the_survivors_state():
     assert ARM not in w.robots and arm is not None
 
 
+#: the error MuJoCo 3.3.1 raises now and then for a spec that is valid
+SPURIOUS = "Error: mass and inertia of moving bodies must be larger than mjMINVAL"
+
+
+def refuse_recompiles(monkeypatch, message, times):
+    """MjSpec.recompile raising `message` the first `times` calls; the calls are counted."""
+    real, calls = mujoco.MjSpec.recompile, []
+
+    def recompile(spec, model, data):
+        calls.append(1)
+        if len(calls) <= times:
+            raise ValueError(message)
+        return real(spec, model, data)
+
+    monkeypatch.setattr(mujoco.MjSpec, "recompile", recompile)
+    return calls
+
+
+def test_a_robot_spuriously_refused_is_attached_again(monkeypatch):
+    """MuJoCo 3.3.1 now and then refuses a valid robot and takes it when it is attached again:
+    the robot is added all the same, once, with its staging, and what was there keeps its state."""
+    w, s, scene = displaced_world()
+    t0, cup, jar, nbody = w.data.time, free_state(w, "cup"), free_state(w, "jar"), w.model.nbody
+    calls = refuse_recompiles(monkeypatch, SPURIOUS, 1)
+    arm = spawn(w, s, ARM, "worktop")
+    assert len(calls) == 2 and list(w.robots) == [ARM]
+    assert w.data.time == t0 and same(free_state(w, "cup"), cup)
+    assert "jar" in arm.staging.cleared and free_state(w, "jar") is None
+    for name, pos in object_poses(w).items():
+        assert np.allclose(pos, arm.staging.poses()[name][0], atol=1e-6), name
+    w.remove(ARM)
+    assert w.model.nbody == nbody and same(free_state(w, "jar"), jar)
+    for name, pos in object_poses(w).items():
+        assert np.allclose(pos, scene.poses()[name][0], atol=1e-6), name
+
+
+@pytest.mark.parametrize("message, tries", [(SPURIOUS, 3), ("Error: other", 1)])
+def test_a_persistent_or_other_compile_error_is_raised(monkeypatch, message, tries):
+    w, s = make_world()
+    model = w.model
+    calls = refuse_recompiles(monkeypatch, message, 99)
+    with pytest.raises(ValueError, match=message):
+        spawn(w, s, "myagv", "floor")
+    assert len(calls) == tries and w.model is model and w.robots == {}
+
+
 def test_new_robot_starts_at_home_at_rest():
     w, s = make_world()
     inst = spawn(w, s, ARM, "worktop")

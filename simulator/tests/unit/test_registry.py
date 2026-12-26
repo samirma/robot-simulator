@@ -61,6 +61,19 @@ def test_missing_files_are_reported(tmp_path, monkeypatch):
     assert "robots_specs/myagv/does_not_exist.urdf" in registry.missing_files(r)
 
 
+def test_files_the_robot_file_names_are_required(tmp_path, monkeypatch):
+    """The boot robot_descriptions and the AiNex's action groups, which the wire reads, are
+    required like the URDF (robot specification §1: each robot file defines them)."""
+    named = {r.id: set(r.named_files()) for r in registry.robots()}
+    assert "robots_specs/rebot_b601_rs/boot/robot_description.urdf" in named["rebot_b601_rs"]
+    assert "robots_specs/rosmaster_x3_plus/robot_description.urdf" in named["rosmaster_x3_plus"]
+    assert "robots_specs/ainex/action_groups.yml" in named["ainex"]
+    robots = registry.robots()
+    monkeypatch.setattr(registry, "REPO_ROOT", tmp_path)      # a checkout holding none of them
+    for r in robots:
+        assert named[r.id] <= set(registry.missing_files(r)), r.id
+
+
 def test_a_reference_in_an_xml_comment_is_not_required(tmp_path):
     """The myAGV URDF's commented-out base_footprint names urdf/myagv_all.dae: a comment is
     no reference, so that mesh is not a required file."""

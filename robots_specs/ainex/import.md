@@ -361,17 +361,15 @@ names, types and service logic stay the vendor's; only what the missing data dec
   [#L840-L846](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L840-L846)),
   is detected as on the robot. `update_lab` re-reads the same file, and hands the detector the
   whole of it, not its `['lab']['Mono']` part as at start (#L121-L122 against #L43).
-* **`/face_detect`'s mediapipe release.** `/face_detect` imports mediapipe and runs its
-  face-detection solution, whose model ships inside the mediapipe package
+* **`/face_detect` is not required.** The boot starts `/face_detect`, which imports mediapipe
+  for its face-detection solution
   ([face_detect_node.py#L12](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L12),
-  [#L19](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L19),
-  [#L42](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L42));
-  the robot image's mediapipe release is in no pinned source. A simulated boot runs the vendor
-  node unchanged with mediapipe 0.10.9 from PyPI, the last release with a wheel for the image's
-  CPython 3.8 on aarch64 (0.10.10 and 0.10.11 have CPython 3.8 wheels, none for Linux aarch64;
-  later releases have none for 3.8), it and the packages it needs each pinned by version and
-  sha256 (`simulator/shared/wire/docker/ainex/mediapipe.txt`). Another release may score a face
-  differently.
+  [#L42](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_example/scripts/face_detect/face_detect_node.py#L42)).
+  This project leaves face detection out, so that the robot loads without mediapipe: the
+  node, its topic, services and parameters are `optional` in `ros.yml`, and a simulated boot
+  does not serve them. `/app` calls the node's services only for its face_detect mode
+  ([app_node.py#L367-L372](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L367-L372)),
+  so `/app/enter` 6 fails there; its other modes do not use the node.
 * **`speaker_language=English`.** `/app` reads the environment variable `speaker_language`
   at start
   ([app_node.py#L85](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_app/scripts/app_node.py#L85)),

@@ -140,7 +140,8 @@ Simulator robot embodiments are recorded under `robots_specs/`:
   derived `model.xml` with `import.md`), their meshes, and its authoritative ROS interface as `ros.yml` (ROS 1) or `ros2.yml` (ROS 2): every
   node, topic, service, action and parameter the authoritative sources define, with types,
   frames, rates and the robot's stop command. Rows that exist only when an optional plugin
-  is installed or a launch other than the robot's authoritative boot runs are marked
+  is installed or a launch other than the robot's authoritative boot runs, and those of the
+  AiNex's face detection (`/face_detect`), which this project does not require, are marked
   `optional`, except those of the camera boot a record may declare (a camera the boot does
   not start, served beside it), which follow the robot specification's camera-boot rule
   (`robots_specs/high_level_spec.md` §1). Each camera's raw image stream is marked as a

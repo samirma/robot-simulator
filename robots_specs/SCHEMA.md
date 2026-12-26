@@ -31,8 +31,9 @@ Conventions:
   camera) that exists only when an option of the authoritative boot's or the camera boot's
   own launch is set (one the recorded commands leave off), when an optional plugin is
   installed (one the sources do not show on the robot's own image), or when a launch other
-  than the authoritative boot runs. The simulator does not serve optional rows. Absent
-  means `false`.
+  than the authoritative boot runs. It also marks a feature of the authoritative boot that
+  this project does not require, which the robot's `import.md` names with the reason (the
+  AiNex's `/face_detect`). The simulator does not serve optional rows. Absent means `false`.
 * **`camera_boot: true`** marks a row (node, topic, service, action, parameter, tf, camera)
   of the declared `camera_boot` (below). Which of them are served is the robot
   specification's camera-boot rule (`high_level_spec.md` §1): an optional one carries both

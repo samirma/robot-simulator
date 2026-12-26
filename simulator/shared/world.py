@@ -36,6 +36,11 @@ import mjutil
 from robot_model import RobotModel
 
 STEP_BATCH = 3          # physics steps per call between serving other threads
+#: MuJoCo 3.3.1 (RoboCasa's pin) now and then refuses a valid robot with this error. The
+#: spec it refused stays refused, but the same robot attached again after the rollback
+#: compiles: how often `World.add` attaches it
+SPURIOUS_COMPILE_ERROR = "mass and inertia of moving bodies must be larger than mjMINVAL"
+ADD_ATTEMPTS = 3
 RTF_WINDOW_S = 10.0
 RTF_WARN = 0.90
 #: completed real-time-factor windows kept for the control port's `rtf` answer (an hour)
@@ -155,11 +160,23 @@ class World:
         """Attach the robot at its pose -- with its staging (`worktop_objects.Staging`: the
         scene's six objects moved to it, scene objects cleared) if it has one -- and
         recompile once, keeping every other state. On failure both are rolled back and the
-        world is unchanged. A scene without worktop objects takes no staging (spec §2.3: a
-        robot's spawn never brings them)."""
+        world is unchanged; after MuJoCo's spurious refusal (SPURIOUS_COMPILE_ERROR) the robot
+        is attached again from there. A scene without worktop objects takes no staging (spec
+        §2.3: a robot's spawn never brings them)."""
         if staging is not None and self.scene_staging is None:
             raise ValueError("a staging moves the scene's worktop objects, and this scene "
                              "has none: a robot's spawn never brings them")
+        with self.lock:
+            for attempt in range(1, ADD_ATTEMPTS + 1):
+                try:
+                    return self._attach(inst, staging)
+                except ValueError as exc:
+                    if SPURIOUS_COMPILE_ERROR not in str(exc) or attempt == ADD_ATTEMPTS:
+                        raise
+                    self.log(f"MuJoCo refused {inst.id} ({exc}); attaching it again")
+
+    def _attach(self, inst: Instance, staging) -> None:
+        """One attempt of `add`, rolled back when it fails."""
         with self.lock:
             rm = inst.rm
             spec = rm.spec.copy() if hasattr(rm.spec, "copy") else rm.spec
