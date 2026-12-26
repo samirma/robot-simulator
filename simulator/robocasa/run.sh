@@ -9,7 +9,7 @@
 #   ./run.sh assets [<source>]       pre-fetch asset sources for offline use: every one, or
 #                                    one of: tex, tex_generative, fixtures, objs_objaverse,
 #                                    objs_aigen, objs_lightwheel, objs_worktop
-#   ./run.sh start [--scene <s>] [--sim-port <p>] [--mujoco]
+#   ./run.sh start [--scene <s>] [--objects <set>] [--sim-port <p>] [--mujoco]
 #                                    start this engine's simulation with the scene alone,
 #                                    headless unless --mujoco opens a MuJoCo window
 #   ./run.sh repair                  re-point the venv after the checkout moved (every
@@ -18,6 +18,8 @@
 # start:
 #   --scene <source>:<id>   robocasa:<layout>-<style> (layout 1-60, style 1-60) or test:1
 #                           (flat floor and one worktop); default robocasa:1-1.
+#   --objects <set>         the objects of one RoboCasa task on the worktop instead of the six:
+#                           mustard-scale or marshmallow-box
 #   --sim-port <p>          the simulation's local control port (default 9080); refused
 #                           when taken. spawn.sh adds robots through it.
 #   --mujoco                open a MuJoCo window in the simulation process; closing it

@@ -35,6 +35,12 @@ The staging logic is REF's: `plan_clear` reads which loose scene objects to clea
 world as it is now, `Staging.apply`/`undo` edit the world's spec (the world recompiles),
 and `Staging.capture`/`restore_state` carry each cleared object's state at the moment it
 was cleared back onto it when the robot is removed. Nothing here reaches a wire.
+
+**Task sets** (`TASK_SETS`, `--objects <set>`): instead of the six, the objects of one of
+RoboCasa's own tasks, out of RoboCasa's Lightwheel models that `run.sh setup` installs.
+`set_objects` puts the set in place of the six in the tables of this module (`OBJECTS`,
+`BODIES`, `REF_POSES`, `OBJECT_POSES`, `INSIDE`, `MODELS`, `CLEAR_RADIUS`), so everything that stages,
+places or reports the six does the same with the set. Without it nothing here changes.
 """
 
 from __future__ import annotations
@@ -79,6 +85,10 @@ LIFT = 0.001
 #: each object's pose in the base frame: its bottom `LIFT` above the top face
 OBJECT_POSES = {name: (x, y, LIFT - FRAME_ABOVE_SURFACE) for name, (x, y, _) in REF_POSES.items()}
 
+#: the staged objects that start inside another staged one, {object: container} (none of
+#: the six; `TASK_SETS`)
+INSIDE: dict = {}
+
 _R = math.sqrt(0.5)
 #: THOR's Y-up onto MuJoCo's Z-up, as MolmoSpaces' scenes place THOR prefabs: a half turn
 #: about (0, 1, 1)/sqrt(2) (x -> -x, y -> z, z -> y)
@@ -118,7 +128,64 @@ CLEAR_RADIUS = 0.55
 CLEAR_Z_BAND = (-0.15, 0.45)
 SUNK_DEPTH = 50.0
 
+#: The task sets of `--objects`. `poses`: (x, y, heading) of each object in the arm's base
+#: frame, as `REF_POSES`; `inside`: {object: (container, floor)}, an object that starts in
+#: another staged one, on that one's floor so far (m) above the top face; `clear_radius`:
+#: the scene's loose objects are cleared within the arm's stretched reach (0.83 m) and half
+#: the width of such an object, not the six objects' 0.55 m: nothing the arm can touch is
+#: there but the task's own objects. `models`, per engine: `registry` the RoboCasa registry its `category`
+#: settings come from, `mass` (kg, an estimate of the real object's: RoboCasa's 100 kg/m3
+#: gives a full mustard bottle 26 g), and `opaque` where the staged copy is drawn solid
+#: (the file's plastic is 70 % opaque, which a depth camera sees through).
+_LIGHTWHEEL = "objects/lightwheel"
+
+
+def _lightwheel(category: str, model: str, mass: float, **more) -> dict:
+    return {"path": f"{_LIGHTWHEEL}/{category}/{model}/model.xml", "category": category,
+            "registry": "lightwheel", "mass": mass, **more}
+
+
+TASK_SETS = {
+    # RoboCasa's WeighIngredients: "Put the mustard bottle upright on the digital scale."
+    "mustard-scale": {
+        "poses": {
+            "mustard": (0.24, 0.15, 0.0),
+            "scale": (0.25, -0.13, -math.pi / 2),        # its display towards the arm
+            "mayonnaise": (0.13, 0.34, -math.pi / 2),
+        },
+        "inside": {},
+        "clear_radius": 0.90,
+        "models": {"robocasa": {
+            # straight sides where the fingers reach from above: a tapering bottle
+            # (`Mustard011`) is squeezed out of the gripper by its own grip
+            "mustard": _lightwheel("mustard", "Mustard008", 0.25),
+            "scale": _lightwheel("digital_scale", "DigitalScale002", 0.40),
+            "mayonnaise": _lightwheel("mayonnaise", "Mayonnaise003", 0.45),
+        }},
+    },
+    # RoboCasa's PackDessert: "Put the marshmallow in the box that contains the chicken
+    # drumstick."
+    "marshmallow-box": {
+        "poses": {
+            "drumstick_box": (0.31, -0.17, 0.0),
+            "drumstick": (0.31, -0.200, math.pi / 2),    # along the box's far long wall
+            "marshmallow": (0.28, 0.02, 0.0),
+            "empty_box": (0.31, 0.20, 0.0),
+        },
+        "inside": {"drumstick": ("drumstick_box", 0.004)},
+        "clear_radius": 0.90,
+        "models": {"robocasa": {
+            "drumstick_box": _lightwheel("tupperware", "Tupperware029", 0.10, opaque=True),
+            "drumstick": _lightwheel("chicken_drumstick", "ChickenDrumstick007", 0.10),
+            "marshmallow": _lightwheel("marshmallow", "Marshmallow005", 0.007),
+            "empty_box": _lightwheel("tupperware", "Tupperware033", 0.10),
+        }},
+    },
+}
+
 _engine: str | None = None
+#: the tables of the six objects, while a task set stands in their place (`set_objects`)
+_six: dict | None = None
 
 
 class AssetsMissing(RuntimeError):
@@ -131,6 +198,29 @@ def set_engine(name: str) -> None:
         raise ValueError(f"unknown engine {name!r}")
     global _engine
     _engine = name
+
+
+def set_objects(name: str | None) -> None:
+    """Stage the task set `name` (`TASK_SETS`) in place of the six objects; None: the six."""
+    global _six, OBJECTS, BODIES, REF_POSES, OBJECT_POSES, INSIDE, MODELS, CLEAR_RADIUS
+    if name is not None and name not in TASK_SETS:
+        raise ValueError(f"unknown object set {name!r} (one of: {', '.join(TASK_SETS)})")
+    if _six is None:
+        _six = {k: globals()[k] for k in ("OBJECTS", "BODIES", "REF_POSES", "OBJECT_POSES",
+                                          "INSIDE", "MODELS", "CLEAR_RADIUS")}
+    if name is None:
+        globals().update(_six)
+        return
+    task = TASK_SETS[name]
+    OBJECTS = tuple(task["poses"])
+    BODIES = {n: f"task_{n}" for n in OBJECTS}
+    REF_POSES = dict(task["poses"])
+    INSIDE = {n: box for n, (box, _) in task["inside"].items()}
+    floor = {n: z for n, (_, z) in task["inside"].items()}
+    OBJECT_POSES = {n: (x, y, LIFT - FRAME_ABOVE_SURFACE + floor.get(n, 0.0))
+                    for n, (x, y, _) in REF_POSES.items()}
+    MODELS = dict(task["models"])
+    CLEAR_RADIUS = task["clear_radius"]
 
 
 def engine() -> str:
@@ -265,7 +355,7 @@ def _robocasa_source(model: dict, name: str):
     scenes.point_robocasa_assets()
     # the category's objaverse settings (an `ObjCat` once kitchen_object_utils has built
     # the library, the raw table's dict before)
-    cat = kitchen_object_utils.OBJ_CATEGORIES[model["category"]]["objaverse"]
+    cat = kitchen_object_utils.OBJ_CATEGORIES[model["category"]][model.get("registry", "objaverse")]
     if hasattr(cat, "get_mjcf_kwargs"):
         kwargs = cat.get_mjcf_kwargs()
     else:
@@ -280,8 +370,21 @@ def _robocasa_source(model: dict, name: str):
     root = spec.body(obj.root_body)
     for j in list(root.joints):
         mjutil.spec_delete(spec, j)
+    if "mass" in model:
+        _weigh(spec, root, model["mass"])
     _keep_own_assets(spec, root)
+    if model.get("opaque"):
+        for mat in spec.materials:
+            mat.rgba = [*mat.rgba[:3], 1.0]
     return spec, root.name, [1.0, 0.0, 0.0, 0.0]
+
+
+def _weigh(spec, root, mass: float) -> None:
+    """Scale the density of the object's geoms so that it weighs `mass`."""
+    m = spec.compile()
+    total = float(m.body_subtreemass[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, root.name)])
+    for g in _all_geoms(root):
+        g.density = g.density * mass / total
 
 
 def _keep_own_assets(spec, root) -> None:

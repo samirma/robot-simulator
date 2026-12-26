@@ -82,15 +82,19 @@ ensure_setup() {
   do_repair
 }
 
-# start [--scene <source>:<id>] [--sim-port <p>] [--mujoco]
+# start [--scene <source>:<id>] [--objects <set>] [--sim-port <p>] [--mujoco]
 start_simulation() {
-  local scene="" port="9080" window=0
+  local scene="" objects="" port="9080" window=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --scene)
         [ $# -ge 2 ] || die "--scene needs a value <source>:<id>"
         scene="$2"; shift 2 ;;
       --scene=*) scene="${1#*=}"; shift ;;
+      --objects)
+        [ $# -ge 2 ] || die "--objects needs the name of an object set"
+        objects="$2"; shift 2 ;;
+      --objects=*) objects="${1#*=}"; shift ;;
       --sim-port)
         [ $# -ge 2 ] || die "--sim-port needs a port number"
         port="$2"; shift 2 ;;
@@ -111,6 +115,7 @@ start_simulation() {
     [ "$(uname -s)" = Darwin ] && py="$VENV_DIR/bin/mjpython"
   fi
   [ -n "$scene" ] && extra+=(--scene "$scene")
+  [ -n "$objects" ] && extra+=(--objects "$objects")
   exec "$py" "$SHARED_ROOT/simulation.py" --engine "$ENGINE_NAME" --sim-port "$port" \
     ${extra[@]+"${extra[@]}"}
 }

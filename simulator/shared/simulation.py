@@ -167,6 +167,7 @@ class Simulation:
     def __init__(self, args):
         self.args = args
         self.engine = args.engine
+        self.objects = getattr(args, "objects", None)     # a task set in place of the six
         self.conn_ids = itertools.count(1)
         self.sub_ids = itertools.count(1)
         self.conns: dict[int, Conn] = {}
@@ -241,8 +242,11 @@ class Simulation:
         cleared (`placement.stage_objects`; no robot takes part). A scene with no worktop
         has none. One with a worktop does not start when their meshes are missing (the
         message names `run.sh setup`); a worktop with no clear spot for them among the
-        survey's first 40 starts without them, saying so."""
+        survey's first 40 starts without them, saying so. A task set (`--objects`) was asked
+        for: without a worktop, or a clear spot on it, the simulation does not start."""
         if wt is None:
+            if self.objects:
+                raise SystemExit(f"error: --objects {self.objects}: the scene has no worktop")
             return
         t0 = time.time()
         try:
@@ -251,6 +255,8 @@ class Simulation:
         except worktop_objects.AssetsMissing as exc:
             raise SystemExit(f"error: the worktop objects cannot be staged: {exc}")
         except placement_mod.Refused as exc:
+            if self.objects:
+                raise SystemExit(f"error: --objects {self.objects} cannot be staged: {exc}")
             log(f"no worktop objects staged: {exc}")
             return
         x, y, z = staging.frame_pos
@@ -261,6 +267,7 @@ class Simulation:
 
     def ready_line(self) -> str:
         return (f"{READY_PREFIX}: engine {self.engine}, scene {self.world.scene.name}, "
+                + (f"objects {self.objects}, " if self.objects else "") +
                 f"sim-port {self.args.sim_port}, "
                 f"{'window' if self.args.mujoco else 'headless'}")
 
@@ -1080,6 +1087,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="simulation.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--engine", required=True, choices=sorted(scenes.ENGINES))
     ap.add_argument("--scene", default=None)
+    ap.add_argument("--objects", default=None, choices=sorted(worktop_objects.TASK_SETS))
     ap.add_argument("--sim-port", type=int, default=protocol.DEFAULT_SIM_PORT, dest="sim_port")
     ap.add_argument("--mujoco", action="store_true")
     return ap
@@ -1095,6 +1103,14 @@ def main(argv=None) -> int:
     except scenes.SceneError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.objects:
+        engines = worktop_objects.TASK_SETS[args.objects]["models"]
+        if args.engine not in engines:
+            print(f"error: --objects: {args.objects} is made of {', '.join(engines)} models "
+                  f"(--engine {next(iter(engines))}), not on the {args.engine} engine",
+                  file=sys.stderr)
+            return 2
+        worktop_objects.set_objects(args.objects)
     sim = Simulation(args)
     sim.bind()
 

@@ -57,7 +57,8 @@ bounds in §5 on every engine. Scene content differs between engines by design.
 run.sh setup                            # venv, upstream checkout, default assets, robot meshes,
                                         # worktop objects
 run.sh assets [<source>]                # optional bulk pre-fetch for offline use
-run.sh start [--scene <s>] [--sim-port <p>] [--mujoco]   # headless unless --mujoco is supplied
+run.sh start [--scene <s>] [--objects <set>] [--sim-port <p>] [--mujoco]
+                                        # headless unless --mujoco is supplied
 run.sh repair                           # re-point venv and assets after a move
 ```
 
@@ -115,7 +116,7 @@ copied checkout repairs itself on the next run of any entry point.
 
 ```sh
 kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujoco]
-                 [--sim-port <p>]
+                 [--objects <set>] [--sim-port <p>]
 ```
 
 * One engine per run (default `molmospaces`). The simulation starts with the scene alone
@@ -124,6 +125,11 @@ kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujo
   Each engine names its own sources and default scene (§2.1), and `--help` lists them. A
   source the chosen engine does not have is refused with a message naming the engine that
   has it, and an id outside the source's range is refused with that range.
+* **`--objects <set>`** stages the objects of one **task set** (§2.3) in place of the six
+  worktop objects. Without it nothing differs from a simulator that has no task sets. An
+  unknown set is refused with the list of sets, and a set the chosen engine does not have is
+  refused naming the engine that has it, both before anything is loaded. A scene where the
+  set cannot be staged is refused too (§2.3).
 * The simulation process owns the physics and all rendering. It accepts spawn requests on
   the local port `--sim-port` (default `9080`), refusing to start when that port is taken.
   The same port also returns, on request, an offscreen render of the current scene from a
@@ -281,6 +287,44 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   on `robocasa:1-1` its home pose, folded back 0.26 m behind its base, would reach 60 mm
   into the wall behind the counter there, so it stands at the first of the reference
   survey's spots where it fits, with the six objects around it.
+* **Task sets.** A task set is the objects of one task, staged with `--objects <set>` (§2.2)
+  in place of the six worktop objects, on the `robocasa` engine only. The tasks are adapted
+  from RoboCasa's task classes `WeighIngredients` and `PackDessert`; they are not the same
+  tasks: the objects, their places and the sentence are this simulator's. Everything this
+  specification says of the six worktop objects holds for the objects of the chosen set,
+  with the differences below.
+
+  | Set | Adapted from | Task |
+  | --- | --- | --- |
+  | `mustard-scale` | `WeighIngredients` | Put the mustard bottle upright on the digital scale. |
+  | `marshmallow-box` | `PackDessert` | Put the marshmallow in the box that contains the chicken drumstick. |
+
+  | Set | Object | Model | Mass |
+  | --- | --- | --- | --- |
+  | `mustard-scale` | mustard | `Mustard008` | 250 g |
+  | `mustard-scale` | scale | `DigitalScale002` | 400 g |
+  | `mustard-scale` | mayonnaise | `Mayonnaise003` | 450 g |
+  | `marshmallow-box` | drumstick_box | `Tupperware029` | 100 g |
+  | `marshmallow-box` | drumstick | `ChickenDrumstick007` | 100 g |
+  | `marshmallow-box` | marshmallow | `Marshmallow005` | 7 g |
+  | `marshmallow-box` | empty_box | `Tupperware033` | 100 g |
+
+  * The objects are models of RoboCasa's Lightwheel registry, which `setup` installs; a
+    missing one is refused by name, as for the six. Each has the mass of the table, that of
+    a real one, not the one of its category's density.
+  * Their poses in the arm's base frame are the set's own, not the reference's.
+  * The drumstick starts inside drumstick_box, which stands on the surface. Seen from above,
+    the drumstick's whole outline lies over the box's inner floor (the box is there at most
+    10 mm above the surface), and it is free of interpenetration deeper than 1 mm. Every
+    other object of the set stands on the surface itself.
+  * drumstick_box, see-through in its model, is opaque in the staged copy, because a depth
+    camera does not see it otherwise; the model's files are unchanged.
+  * Loose scene objects are cleared within 0.90 m of the frame's origin instead of 0.55 m:
+    the stretched arm reaches 0.83 m, and the rest is half the width of such an object, so
+    that the arm meets none but the task's own.
+  * A scene with no worktop, or with no spot among the survey's first 40 where the set stands
+    clear, is refused with a message naming the set and the reason; it does not start
+    without the objects, as it does for the six.
 * **One wire per robot**: every robot is a single body with one
   interface, served on `--port` in its recorded ROS dialect; there is no assembly and no
   `--arm-port`.
@@ -438,7 +482,11 @@ in this document means these.
   a worktop robot the six objects at their poses, standing on the surface, the working
   area's loose objects cleared, and refusal when no spot leaves every object supported
   and clear; an arm in a scene that started without them placed alone, no object added
-  or cleared; and both searches' bounds (§2.2, §2.3).
+  or cleared; and both searches' bounds (§2.2, §2.3). Verify each task set: its objects, their
+  masses and the opaque copy; the drumstick refused where its outline is not wholly over its
+  box's floor; the refusals of an unknown set, of a set on the other engine and of a scene
+  with no worktop or no clear spot for the set; and that without `--objects` the six objects
+  and their scene are unchanged.
 * **Reference parity** — on each engine's default scene the staging spot is where the
   reference project's own code stands its arm, run from a checkout of it: xy and surface
   height within 1 µm, heading within 1e-9 rad; the six worktop objects at the reference's

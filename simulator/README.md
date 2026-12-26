@@ -19,7 +19,7 @@ simulator/spawn.sh myagv --placement floor  # in another terminal: ws://127.0.0.
 ```
 
 ```
-simulator/kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujoco] [--sim-port <p>]
+simulator/kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--objects <set>] [--mujoco] [--sim-port <p>]
 simulator/<engine>/run.sh setup | assets [<source>] | start [--scene ..] [--sim-port ..] [--mujoco] | repair
 simulator/spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
 ```
@@ -206,6 +206,25 @@ RoboCasa scene, the RoboCasa objects in that area). Nothing else of the referenc
 comes along (no contact tuning, rig cameras, `/reset`, truth log or solver changes), and
 nothing reaches a wire. The spawn's reply and the control port's `robots` and `scene`
 answers name the objects an arm stands among and the scene objects cleared for them.
+
+**Task sets.** `--objects <set>` (RoboCasa only) stages the objects of a task in
+place of the six; without it nothing changes. The tables are
+`worktop_objects.TASK_SETS`, which `set_objects` puts in place of the six's once at start.
+
+| Set | Adapted from RoboCasa's | Objects (Lightwheel model, set mass) |
+| --- | --- | --- |
+| `mustard-scale` | WeighIngredients | mustard (`Mustard008`, 250 g), scale (`DigitalScale002`, 400 g), mayonnaise (`Mayonnaise003`, 450 g) |
+| `marshmallow-box` | PackDessert | drumstick_box (`Tupperware029`, 100 g, drawn opaque), drumstick inside it (`ChickenDrumstick007`, 100 g), marshmallow (`Marshmallow005`, 7 g), empty_box (`Tupperware033`, 100 g) |
+
+RoboCasa's own density gives these models a fraction of a real object's mass (the mustard
+bottle 26 g), hence the set ones. The bottle has straight sides where the fingers reach it
+from above; one that tapers there is squeezed out by the grip. The 7 g marshmallow needs a
+light grip: the fully closed gripper presses its fingers millimetres into it, and it creeps out.
+`Tupperware029` is 70 % opaque in its file, which a depth camera does not see; only the
+staged copy is made opaque. The scene's loose objects are cleared within 0.90 m (the stretched
+arm's 0.83 m and half an object's width). A scene where the set cannot be staged is refused,
+not started without it. An arm fits at the objects' spot on
+`robocasa:31-2` (`mustard-scale`) and `robocasa:45-2` (`marshmallow-box`).
 
 **Removal.** Ending an arm's spawn removes the robot in one recompile. The six objects
 stay where the scene staged them -- or, after an arm placed elsewhere, are back there --

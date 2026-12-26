@@ -4,7 +4,7 @@
 # headless or in a MuJoCo window. Robots are added later, by id, with ./spawn.sh.
 #
 #   ./kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujoco]
-#                      [--sim-port <p>]
+#                      [--objects <set>] [--sim-port <p>]
 #
 #   --engine molmospaces   molmospaces (default) or robocasa; one engine per run, and only
 #                          that engine needs `run.sh setup`.
@@ -13,6 +13,8 @@
 #                            robocasa:    robocasa:<layout>-<style> (1-60 each), test:1
 #                                                                           (default robocasa:1-1)
 #                          test:1 is a flat floor with one worktop, identical on both.
+#   --objects <set>        the objects of one RoboCasa task on the worktop instead of the six
+#                          (robocasa only): mustard-scale, marshmallow-box.
 #   --mujoco               open a MuJoCo window in the simulation process; closing it ends
 #                          the simulation and every spawned robot. Headless otherwise.
 #   --sim-port 9080        the simulation's local control port; refused when taken.
@@ -45,6 +47,8 @@ while [ $# -gt 0 ]; do
     --engine=*) ENGINE="${1#*=}"; shift ;;
     --scene) [ $# -ge 2 ] || die "--scene needs a value <source>:<id>"; PASS+=(--scene "$2"); shift 2 ;;
     --scene=*) PASS+=(--scene "${1#*=}"); shift ;;
+    --objects) [ $# -ge 2 ] || die "--objects needs the name of an object set"; PASS+=(--objects "$2"); shift 2 ;;
+    --objects=*) PASS+=(--objects "${1#*=}"); shift ;;
     --sim-port) [ $# -ge 2 ] || die "--sim-port needs a value"; PASS+=(--sim-port "$2"); shift 2 ;;
     --sim-port=*) PASS+=(--sim-port "${1#*=}"); shift ;;
     --mujoco) PASS+=(--mujoco); shift ;;

@@ -78,6 +78,7 @@ RES = 0.03                     # surface-map cell (m)
 LEVEL_TOL = 0.01               # neighbouring cells of one level surface differ by <= this
 STATIC_CUTOFF = 1.15           # the static map holds fixed geometry starting this far up
 CLEAR_ABOVE = 0.012            # something > this above the surface is an obstacle
+CONTAINER_FLOOR = 0.010        # a staged container's floor is at most this far above the surface
 STAGED_SUPPORT_TOL = 0.015     # a staged object's support is this close to the surface
 EDGE_MARGIN = 0.03             # footprints keep this far from unsupported edges
 CAMERA_CLEARANCE = 0.8
@@ -649,12 +650,41 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
         down = np.array([0.0, 0.0, -1.0])
         caster = RayCaster(m, d, accept)
         for b, name in tops.items():
+            if name in worktop_objects.INSIDE:
+                # it starts in another staged object, which has to stand on the surface
+                # itself: seen from above, its whole outline is over that one's floor
+                box = worktop_objects.INSIDE[name]
+                of = lambda who: np.array([staged.get(int(m.geom_bodyid[g])) == who
+                                           and bool(coll[g]) for g in range(m.ngeom)])
+                floor = RayCaster(m, d, of(box))
+                for x, y in _outline(m, d, np.flatnonzero(of(name))):
+                    dist, g = floor.cast(np.array([x, y, surface_z + 1.0]), down)
+                    if g < 0 or 1.0 - dist > CONTAINER_FLOOR:
+                        found.append(f"staged {name} not inside the {box}")
+                        break
+                continue
             dist, g = caster.cast(d.xpos[b], down)
             top = d.xpos[b][2] - dist if g >= 0 else -np.inf
             if abs(top - surface_z) > STAGED_SUPPORT_TOL:
                 found.append(f"staged {name} unsupported (the surface under it is at "
                              f"{top:.3f} m, not {surface_z:.3f} m)")
     return found
+
+
+def _outline(m, d, geoms) -> np.ndarray:
+    """The (x, y) of the corners of these geoms: a mesh's vertices, else its box's corners."""
+    pts = []
+    for g in geoms:
+        R, p = d.geom_xmat[g].reshape(3, 3), d.geom_xpos[g]
+        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+            k = m.geom_dataid[g]
+            at = m.mesh_vertadr[k]
+            v = m.mesh_vert[at:at + m.mesh_vertnum[k]]
+        else:
+            c, h = m.geom_aabb[g][:3], m.geom_aabb[g][3:]
+            v = c + h * np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)])
+        pts.append((v @ R.T + p)[:, :2])
+    return np.concatenate(pts)
 
 
 def _subtree_geoms(m, bodies) -> set:
@@ -844,7 +874,9 @@ def _stage_objects(world, surfaces):
         if not pen:
             return staging
         first = first or (f"at ({spot.xy[0]:.2f}, {spot.xy[1]:.2f}): {pen[0]}")
-    raise Refused("no spot on the worktop where the six worktop objects stand clear ("
+    raise Refused("no spot on the worktop where the "
+                  f"{'six' if len(worktop_objects.OBJECTS) == 6 else len(worktop_objects.OBJECTS)}"
+                  " worktop objects stand clear ("
                   + (first or "the survey has no spot") + ")")
 
 
