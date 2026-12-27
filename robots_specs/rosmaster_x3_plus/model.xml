@@ -8,6 +8,9 @@
       </default>
       <default class="collision">
         <geom group="3" contype="1" conaffinity="0" density="0" condim="3" friction="0.8 0.005 0.0001" rgba="0.8 0.2 0.2 0.4" />
+        <default class="finger">
+          <geom solref="0.004 1" solimp="0.95 0.99 0.001" solmix="1e6" />
+        </default>
       </default>
       <default class="roller">
         <geom type="capsule" group="3" contype="1" conaffinity="0" density="0" condim="3" friction="1.0 0.005 0.0001" rgba="0.2 0.2 0.2 1" />
@@ -112,37 +115,37 @@
                     <joint name="grip_joint" axis="0 0 1" range="-1.54 0" class="servo" actuatorfrcrange="-100 100" />
                     <inertial pos="0.00653227 0.000416768 0.000980984" mass="0.00117883201961805" fullinertia="3.30415e-08 1.67254e-07 1.99277e-07 8.05115e-09 -1.46442e-10 -9.31932e-12" />
                     <geom class="visual" type="mesh" mesh="rlink1_vis" rgba="0 0.7 0 1" />
-                    <geom class="collision" type="mesh" mesh="rlink1_vis" />
+                    <geom class="finger" type="mesh" mesh="rlink1_vis" />
                     <body name="rlink2" pos="0.03 -0.00075429 0">
                       <joint name="rlink_joint2" axis="0 0 1" damping="0.001" armature="1e-5" />
                       <inertial pos="0.021158 0.0063295 -0.0030251" mass="0.0024469" fullinertia="5.188e-08 6.3204e-07 6.6364e-07 -1.2303e-07 -1.2978e-09 -3.8824e-10" />
                       <geom class="visual" type="mesh" mesh="rlink2_vis" rgba="0 0.7 0 1" />
-                      <geom class="collision" type="mesh" mesh="rlink2_vis" />
+                      <geom class="finger" type="mesh" mesh="rlink2_vis" />
                     </body>
                   </body>
                   <body name="rlink3" pos="-0.0035 -0.0045 -0.0505" quat="0.707105 0 -0.707108 0">
                     <joint name="rlink_joint3" axis="0 0 1" damping="0.001" armature="1e-5" />
                     <inertial pos="0.014355 1.1499e-05 -0.0033992" mass="0.00087627" fullinertia="2.0534e-08 1.4825e-07 1.3089e-07 -1.0235e-10 1.074e-09 8.7073e-13" />
                     <geom class="visual" type="mesh" mesh="rlink3_vis" rgba="0 0.7 0 1" />
-                    <geom class="collision" type="mesh" mesh="rlink3_vis" />
+                    <geom class="finger" type="mesh" mesh="rlink3_vis" />
                   </body>
                   <body name="llink1" pos="-0.0035 0.012375 -0.0685" quat="0.707105 0 -0.707108 0">
                     <joint name="llink_joint1" axis="0 0 1" damping="0.001" armature="1e-5" />
                     <inertial pos="0.00628617 -0.00031853 0.001" mass="0.00121010771282268" fullinertia="3.18227e-08 1.69268e-07 2.00284e-07 -8.06236e-09 3.99065e-14 1.8704e-14" />
                     <geom class="visual" type="mesh" mesh="llink1_vis" rgba="0 0.7 0 1" />
-                    <geom class="collision" type="mesh" mesh="llink1_vis" />
+                    <geom class="finger" type="mesh" mesh="llink1_vis" />
                     <body name="llink2" pos="0.03 0.00065104 0">
                       <joint name="llink_joint2" axis="0 0 1" damping="0.001" armature="1e-5" />
                       <inertial pos="0.021159 -0.0063248 -0.0030251" mass="0.0024469" fullinertia="5.1826e-08 6.321e-07 6.6364e-07 1.229e-07 -1.2979e-09 3.8796e-10" />
                       <geom class="visual" type="mesh" mesh="llink2_vis" rgba="0 0.7 0 1" />
-                      <geom class="collision" type="mesh" mesh="llink2_vis" />
+                      <geom class="finger" type="mesh" mesh="llink2_vis" />
                     </body>
                   </body>
                   <body name="llink3" pos="-0.0035 0.0045 -0.0505" quat="0.707105 0 -0.707108 0">
                     <joint name="llink_joint3" axis="0 0 1" damping="0.001" armature="1e-5" />
                     <inertial pos="0.014354 -7.4795e-05 -0.0033992" mass="0.00087627" fullinertia="2.0537e-08 1.4825e-07 1.3089e-07 6.6549e-10 1.074e-09 -5.5867e-12" />
                     <geom class="visual" type="mesh" mesh="llink3_vis" rgba="0 0.7 0 1" />
-                    <geom class="collision" type="mesh" mesh="llink3_vis" />
+                    <geom class="finger" type="mesh" mesh="llink3_vis" />
                   </body>
                 </body>
                 <body name="mono_link" pos="-0.0481 -0.05145 -0.0022" quat="0.707105 0.707108 0 0">

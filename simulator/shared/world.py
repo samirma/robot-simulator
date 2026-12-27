@@ -72,6 +72,29 @@ def _no_autoreset(model) -> None:
     model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
 
 
+#: MuJoCo's own signs of a state it cannot step on from: a position, velocity or acceleration
+#: that is not finite or is beyond 1e10
+_BAD_STATE = (mujoco.mjtWarning.mjWARN_BADQPOS, mujoco.mjtWarning.mjWARN_BADQVEL,
+              mujoco.mjtWarning.mjWARN_BADQACC)
+
+
+def _broken(model, data) -> str | None:
+    """Why the physics state is no longer one, naming the body it went wrong at; None while it
+    is sound. Such a state never comes back and spreads to whatever touches it, and there is no
+    reset, so the simulation ends on it (spec §3) rather than serve a robot made of NaN."""
+    if not any(data.warning[w].number for w in _BAD_STATE) and np.isfinite(data.qvel).all() \
+            and np.isfinite(data.qpos).all():
+        return None
+    speed = np.nan_to_num(np.abs(data.qvel), nan=np.inf, posinf=np.inf)
+    body = model.body(model.dof_bodyid[int(np.argmax(speed))]).name if model.nv else "?"
+    touching = sorted({model.body(b).name for g in data.contact.geom[:data.ncon]
+                       for b in model.geom_bodyid[g]
+                       if body in (model.body(x).name for x in model.geom_bodyid[g])} - {body})
+    return (f"the physics broke down at simulated time {data.time:.3f} s: the state of {body} "
+            f"is no longer a number"
+            + (f" (it touched {', '.join(touching)})" if touching else ""))
+
+
 @dataclass
 class Instance:
     """A robot in the world (pending while its spawn starts up, then running)."""
@@ -140,6 +163,8 @@ class World:
         self.scene_extent = float(self.model.stat.extent)
         self._stop = threading.Event()
         self._thread = None
+        #: called once, with why, when the physics can no longer be computed (`_broken`)
+        self.on_broken = None
         self.rtf = 1.0
         #: every completed RTF window, oldest first: (wall start, wall end, rtf), wall times
         #: in epoch seconds -- what a check needs to know whether an interval it measured
@@ -498,6 +523,13 @@ class World:
                     n = int(min(STEP_BATCH, max(1, math.ceil((target - d.time)
                                                                 / self.model.opt.timestep))))
                     mujoco.mj_step(self.model, d, nstep=n)
+                    why = _broken(self.model, d)
+                if why:
+                    self.log(f"error: {why}")
+                    self._stop.set()
+                    if self.on_broken is not None:
+                        self.on_broken(why)
+                    return
                 steps += 1
                 if steps >= 200:
                     break

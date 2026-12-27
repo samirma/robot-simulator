@@ -223,3 +223,18 @@ def test_a_failing_rosapi_that_did_not_die_still_ends_the_spawn(monkeypatch, tmp
     sp, elapsed = watch(monkeypatch, Rosapi(failures=10**6), until=120, logfile=log)
     assert "stopped serving (rosapi failing" in sp.reason
     assert spawn.WIRE_SILENCE <= elapsed < spawn.WIRE_SILENCE + 5
+
+
+def test_a_failed_wires_last_lines_are_shown(tmp_path):
+    """A spawn that ends because its wire failed shows what the wire printed last, and where
+    the whole log is; one that ends because the simulation did has nothing to show."""
+    sp = spawn.Spawn(argparse.Namespace())
+    assert sp.last_words() == ""
+    sp.wire = spawn.Wire(argparse.Namespace(id="rosmaster_x3_plus", dialect="ros1"), 9178, "x")
+    sp.wire.logfile = tmp_path / "x.log"
+    sp.wire.logfile.write_text("".join(f"line {i}\n" for i in range(200)) + "Final!!!\n")
+    said = sp.last_words()
+    assert "Final!!!" in said and str(sp.wire.logfile) in said
+    assert "line 199" in said and "line 100\n" not in said
+    sp.sim_ended = True
+    assert sp.last_words() == ""

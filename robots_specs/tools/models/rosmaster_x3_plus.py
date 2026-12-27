@@ -119,6 +119,10 @@ ET.SubElement(ET.SubElement(dcls, "default", {"class": "visual"}), "geom",
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "collision"}), "geom",
               group="3", contype="1", conaffinity="0", density="0", condim="3",
               friction="0.8 0.005 0.0001", rgba="0.8 0.2 0.2 0.4")
+# the gripper's rigid fingers (import.md, "Model figures no source gives"); solmix: these
+# figures decide the contact with any object, and the friction stays MuJoCo's larger of the two
+ET.SubElement(ET.SubElement(dcls.find("default[@class='collision']"), "default", {"class": "finger"}),
+              "geom", solref="0.004 1", solimp="0.95 0.99 0.001", solmix="1e6")
 roller_cls = ET.SubElement(dcls, "default", {"class": "roller"})
 ET.SubElement(roller_cls, "geom", type="capsule", group="3", contype="1", conaffinity="0",
               density="0", condim="3", friction="1.0 0.005 0.0001", rgba="0.2 0.2 0.2 1")
@@ -136,6 +140,10 @@ world = ET.SubElement(root, "worldbody")
 
 SERVO_JOINTS = []
 MIMIC = []
+
+
+#: the links of the gripper linkage
+FINGERS = [f"{side}link{i}" for side in "rl" for i in (1, 2, 3)]
 
 
 def add_link(parent_el, lname, pos=None, quat=None):
@@ -170,7 +178,8 @@ def fill_link(body, lname):
                 OVERSIZE.append(lname)
             xyz, q = origin(part)
             for r in rels:
-                g = {"class": kind, "type": "mesh", "mesh": mesh_name(r, "vis" if kind == "visual" else "col")}
+                cls = "finger" if kind == "collision" and lname in FINGERS else kind
+                g = {"class": cls, "type": "mesh", "mesh": mesh_name(r, "vis" if kind == "visual" else "col")}
                 if any(xyz):
                     g["pos"] = fmt(xyz)
                 if kind == "visual":

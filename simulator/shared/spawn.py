@@ -43,6 +43,8 @@ READY_TIMEOUT = 300.0
 READY_MARK = "RSIM-WIRE-READY"
 #: a wire whose rosapi stays silent or failing this long has stopped serving
 WIRE_SILENCE = 30.0
+#: how many of the wire's last log lines a spawn shows when it ends because the wire failed
+LAST_WORDS = 40
 #: a process's death as the wire's log reports it: ROS 2 launch's "[ERROR] [rosapi_node-2]:
 #: process has died [pid ...]", roslaunch's "[rosapi-2] process has died [pid ...]", and the
 #: supervisor's "[wire] process <label> exited with status N" for the processes it started
@@ -509,6 +511,18 @@ class Spawn:
                 w.rosapi_error = m.group(1)
         return w.died
 
+    def last_words(self) -> str:
+        """The end of the wire's log, for a spawn that ends because its wire failed: what the
+        robot's programs printed before one stopped. Nothing when the simulation ended."""
+        w = self.wire
+        if self.sim_ended or w is None:
+            return ""
+        lines = self._logs(w, LAST_WORDS).rstrip()
+        if not lines:
+            return ""
+        where = f" (whole log: {w.logfile})" if w.logfile is not None else ""
+        return f"spawn.sh: {w.robot.id}: the last lines of its wire{where}:\n{lines}"
+
     def _wire_reason(self, w: Wire, default: str) -> str:
         """Why the wire ended: its own report (a lost node) when it gave one -- waiting
         briefly, since rosbridge goes down a moment before the report lands -- else
@@ -600,6 +614,9 @@ def main(argv=None) -> int:
         sp.watch()
     finally:
         if sp.exit_code != 0:
+            tail = sp.last_words()
+            if tail:
+                print(tail, file=sys.stderr)
             print(f"spawn.sh: {sp.robot.id}: {sp.reason}; removing it", file=sys.stderr)
         sp.cleanup()
     log(f"{sp.robot.id} removed ({sp.reason})")

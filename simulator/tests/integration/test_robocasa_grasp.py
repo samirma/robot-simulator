@@ -2,6 +2,9 @@
 (`scenes.solve_by_island`; spec §2.1): the ROSMASTER X3 Plus picks a 15 g pepper mill lying on
 the floor, raises it, turns it aside and puts it down, four times. With MuJoCo 3.3.1's CG solver
 cut off at its default 100 iterations three of these four cycles lost the mill or diverged.
+The same cycles again with the gripper told to close all the way, so its servo presses at its
+torque limit: with MuJoCo's soft default contact the fingers sank 12 mm into the mill, squeezed
+it out or made the state diverge.
 
 The physics alone (no wire), stepped here as fast as it goes, on the `test` scene with a
 RoboCasa scene's solver, cone, impratio and multi-CCD: no kitchen, so it takes about a minute.
@@ -74,7 +77,12 @@ def run():
     joints = [f"arm_joint{i}" for i in range(1, 6)] + ["grip_joint"]
     act = [m.actuator(P + j).id for j in joints]
     mill, rootq = m.body("mill").id, m.joint(P + "root").qposadr[0]
-    OPEN, FIRM, LOOSE = -1.54, -0.55, -0.62
+    OPEN, (FIRM, LOOSE) = -1.54, GRIP
+    fingers = {m.body(P + f"{s}link{i}").id for s in "rl" for i in (1, 2, 3)}
+    mill_bodies = {b for b in range(m.nbody) if m.body_rootid[b] == mill}
+    sunk = 0.0
+    W = mujoco.mjtWarning
+    bad = lambda: sum(int(d.warning[w].number) for w in (W.mjWARN_BADQPOS, W.mjWARN_BADQVEL, W.mjWARN_BADQACC))
     LOW, SET, HIGH = [0, -1.4238, -.7036, -.9793], [0, -1.3854, -.7298, -.9915], [0, -.9997, -.6491, -1.4579]
     UP, ASIDE, REACH = [0, 0, -1.3, 1.3, 0], [1.57, 0, -1.3, 1.3, 1.57], 0.26
     mujoco.mj_step(m, d, nstep=1500)
@@ -110,12 +118,16 @@ def run():
                     mujoco.mj_step(m, d)
                     cut += int(d.solver_niter[:max(1, min(d.nisland, 20))].max() >= m.opt.iterations)
                     steps += 1
+                    if bad():        # a broken state only gets slower to step
+                        return {"cycles": [*out, {"diverged": bad(), "during": name}]}
+                    for c in range(d.ncon):
+                        pair = {int(b) for b in m.geom_bodyid[d.contact.geom[c]]}
+                        if d.contact.dist[c] < sunk and pair & fingers and pair & mill_bodies:
+                            sunk = float(d.contact.dist[c])
             cur = to
             z[name] = round(float(d.xpos[mill][2]), 3)
-        W = mujoco.mjtWarning
-        bad = sum(int(d.warning[w].number) for w in (W.mjWARN_BADQPOS, W.mjWARN_BADQVEL, W.mjWARN_BADQACC))
-        out.append({"diverged": bad, "held": z["hold"], "over": z["over"], "down": z["off"]})
-    return {"cycles": out, "cut_off": cut / steps}
+        out.append({"diverged": bad(), "held": z["hold"], "over": z["over"], "down": z["off"]})
+    return {"cycles": out, "cut_off": cut / steps, "sunk_mm": -1000 * sunk}
 
 
 with contextlib.redirect_stdout(sys.stderr):
@@ -124,11 +136,12 @@ print(json.dumps(result))
 '''
 
 
-def test_a_light_object_stays_in_the_gripper(tmp_path):
+@pytest.mark.parametrize("grip", [(-0.55, -0.62), (0.0, 0.0)], ids=["firm", "closed all the way"])
+def test_a_light_object_stays_in_the_gripper(tmp_path, grip):
     if not engine_ready("robocasa"):
         pytest.skip("robocasa is not set up")
     script = tmp_path / "grasp.py"
-    script.write_text(SCRIPT)
+    script.write_text(f"GRIP = {grip!r}\n{SCRIPT}")
     cmd = (f'source "{SIM / "robocasa" / "env.sh"}" >/dev/null; '
            f'exec "{SIM / "robocasa" / ".venv" / "bin" / "python"}" "{script}"')
     out = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -142,4 +155,5 @@ def test_a_light_object_stays_in_the_gripper(tmp_path):
     for cycle in got["cycles"]:
         assert not cycle["diverged"], got
         assert cycle["held"] > 0.3 and cycle["over"] > 0.06 and cycle["down"] < 0.05, got
+    assert got["sunk_mm"] < 3.0, got        # rigid fingers on a rigid object
     assert got["cut_off"] < 0.01, got       # the solver converges within its limit

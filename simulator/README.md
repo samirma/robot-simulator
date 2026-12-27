@@ -355,7 +355,9 @@ node killed without unregistering stays on the master's list, so a ROS 1 wire al
 each recorded node's XML-RPC server every 2 s and ends itself, reporting
 `lost node(s) ...`, when one is gone: no longer registered, or nothing listening behind its
 server (the connection refused or reset, twice in a row). A reply that is only late -- a
-busy node or a stalled host -- is not a loss.
+busy node or a stalled host -- is not a loss. A spawn that ends because its wire failed prints
+the last 40 lines of the wire's log, what the stopped program said among them, and where the
+whole log is.
 
 ### Adaptations and estimates
 
@@ -456,7 +458,10 @@ every step (on `ithor:1` with an arm and a mobile robot, 3.3 ms per 2 ms step wi
 1.5 ms with it). A physics step's result stands as MuJoCo computed it: nothing moves a
 robot or object back, and MuJoCo's own reset of the whole simulation on a non-finite
 state is switched off (`mjDSBL_AUTORESET`), as there is no reset; a world is reset by
-restarting the simulation.
+restarting the simulation. A state that is no longer finite does not come back and spreads to
+whatever it touches, so the simulation ends on it, non-zero, with `error: the physics broke down
+at simulated time ... s: the state of <body> is no longer a number (it touched ...)`; every
+spawn reports the same reason.
 
 ## Verification
 

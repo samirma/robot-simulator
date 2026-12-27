@@ -216,6 +216,7 @@ class Simulation:
         except scenes.SceneError as exc:
             raise SystemExit(f"error: {exc}")
         self.world = World(scene, log=log)
+        self.world.on_broken = self._broken
         m = self.world.model
         log(f"{scene.name} on {self.engine}: {m.nbody} bodies, {m.ngeom} geoms, "
             f"{m.nmesh} meshes, {m.nlight} lights ({time.time() - t0:.1f} s)")
@@ -914,6 +915,12 @@ class Simulation:
             threading.Thread(target=scan, daemon=True, name="lidar").start()
 
     # -------------------------------------------------------------- shutdown
+
+    def _broken(self, why: str):
+        """The physics cannot go on (`world._broken`): end, non-zero, telling every spawn why.
+        Called on the physics thread, which the shutdown must not wait for."""
+        self.exit_code = 1
+        threading.Thread(target=self.shutdown, args=(why,), daemon=True).start()
 
     def shutdown(self, reason: str):
         if self.shutdown_event.is_set():

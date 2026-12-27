@@ -164,7 +164,8 @@ kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujo
   45°), as far back as it still sees it, at most 14 m. Only the opening view is set; a
   spawn reloading the model keeps the camera where the user left it.
 * There is no reset service: a world is reset by ending the simulation and starting it
-  again.
+  again. A simulation whose physics state is no longer finite cannot recover: it reports the
+  time and the body on standard error, tells every spawn, and ends with a non-zero status.
 
 ### 2.3 Spawning a robot — `spawn.sh`
 
@@ -335,7 +336,8 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   reservation, without disturbing other robots.
   If any required wire unexpectedly loses its ability to serve the recorded interface
   after startup, including when its container exits or its serving process fails while
-  the container remains running, the owning spawn reports the failure and terminates,
+  the container remains running, the owning spawn reports the failure, with the last lines
+  the wire printed, and terminates,
   removing its robot and all remaining wires and
   releasing its id, ports and placement reservation. Other robots and surviving world
   and controller state are preserved under the same removal guarantees.

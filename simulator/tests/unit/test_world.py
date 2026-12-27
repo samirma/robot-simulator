@@ -452,36 +452,6 @@ def test_an_unpowered_actuator_applies_no_force_until_powered_again():
     assert abs(w.data.qpos[qa] - q1) < 0.02 and abs(w.data.qfrc_actuator[va]) > 0.002
 
 
-def test_a_diverging_step_stands_and_the_world_is_not_reset():
-    """simulator/README.md, Timing: a step that sends a body's velocity off the scale
-    stands as the physics computed it -- nothing puts the body back where it was -- and
-    simulation time goes on: MuJoCo's own auto-reset, which would put time, every robot
-    and every scene object back to their initial state, is off."""
-    w, s = world_with_loose_objects()
-    assert w.model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
-    cup = mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_BODY, "cup")
-    j = w.model.body_jntadr[cup]
-    a, v = w.model.jnt_qposadr[j], w.model.jnt_dofadr[j]
-    w.start()
-    try:
-        time.sleep(0.3)
-
-        def blow_up():
-            w.data.qvel[v] = 1e40
-            return w.data.time, w.data.qpos.copy()
-
-        t_before, q_before = w.call(blow_up)
-        time.sleep(0.5)
-        with w.lock:
-            t_after, q_after = w.data.time, w.data.qpos.copy()
-    finally:
-        w.stop()
-    assert t_after > t_before + 0.3                          # time went on, not back to 0
-    # the cup was not put back where it was before the step
-    assert not np.allclose(q_after[a:a + 3], q_before[a:a + 3], atol=1e-3)
-    assert w.model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
-
-
 def test_rtf_warning_when_physics_cannot_keep_up(capsys, monkeypatch):
     import world as world_mod
 
@@ -586,3 +556,35 @@ def test_shadows_are_sized_by_the_scene_not_by_parked_objects():
     assert clip == pytest.approx(bare * inflated.vis.map.shadowclip)
     assert sensors.shadow_clip(inflated, None) == pytest.approx(
         inflated.stat.extent * inflated.vis.map.shadowclip)
+
+
+@pytest.mark.parametrize("speed", [np.nan, 1e40])
+def test_a_broken_state_ends_the_physics_and_says_where(speed):
+    """simulator/README.md, Timing: a step that sends a body off the scale stands as the
+    physics computed it -- MuJoCo's own auto-reset, which would put time, every robot and
+    every object back to their initial state, is off -- and nothing brings such a state back,
+    so the loop stops, once, naming the body."""
+    w, _ = make_world(with_object=True)
+    assert w.model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_AUTORESET)
+    said, told = [], []
+    w.log, w.on_broken = said.append, told.append
+    w.start()
+    try:
+        time.sleep(0.3)
+        assert not told, "a sound state is not reported"
+
+        def blow_up():
+            w.data.qvel[w.model.joint(0).dofadr[0]] = speed
+            return w.data.time
+
+        before = w.call(blow_up)
+        deadline = time.monotonic() + 5
+        while not told and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.2)
+    finally:
+        w.stop()
+    assert w.data.time >= before > 0                         # not reset to 0
+    assert len(told) == 1 and "the physics broke down at simulated time" in told[0], told
+    assert "the state of cup is no longer a number" in told[0]
+    assert [m for m in said if m.startswith("error: ")] == [f"error: {told[0]}"]
