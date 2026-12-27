@@ -39,6 +39,11 @@ KGF_CM = 0.0980665         # N m per kgf cm
 SERVO_TORQUE = {**{f"arm_joint{i}": 15 * KGF_CM for i in range(1, 6)},
                 "grip_joint": 6 * KGF_CM * 150 / 90}
 
+# the gripper's parallel linkage: the two cranks are geared together, and on each side the
+# finger is pinned to the crank (link1, its MuJoCo parent) and to the follower (link3)
+GRIPPER_LINKAGE = (("llink1", "rlink1"), ("rlink2", "rlink3"), ("llink2", "llink3"),
+                   ("rlink1", "rlink3"), ("llink1", "llink3"))
+
 
 def fmt(v):
     out = []
@@ -117,7 +122,7 @@ dcls = ET.SubElement(default, "default", {"class": "x3plus"})
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "visual"}), "geom",
               type="mesh", group="2", contype="0", conaffinity="0", density="0")
 ET.SubElement(ET.SubElement(dcls, "default", {"class": "collision"}), "geom",
-              group="3", contype="1", conaffinity="0", density="0", condim="3",
+              group="3", contype="1", conaffinity="1", density="0", condim="3",
               friction="0.8 0.005 0.0001", rgba="0.8 0.2 0.2 0.4")
 # the gripper's rigid fingers (import.md, "Model figures no source gives"); solmix: these
 # figures decide the contact with any object, and the friction stays MuJoCo's larger of the two
@@ -222,15 +227,22 @@ bj = next(j for j in joints if j.get("name") == "base_joint")
 bxyz, bq = origin(bj)
 base = add_link(fp, "base_link", bxyz, bq)
 
-# chassis collision boxes (estimates fitted to X3plus/visual/base_link.STL; import.md)
-for name, pos, size in (
-        ("chassis_col", (0.0, 0.0, 0.0175), (0.142, 0.076, 0.0625)),
-        ("deck_col", (0.04, 0.0, 0.115), (0.097, 0.04, 0.035)),
-        ("tower_post_col", (-0.145, 0.0, 0.235), (0.008, 0.083, 0.155)),
-        ("tower_top_col", (-0.095, 0.0, 0.335), (0.06, 0.083, 0.055)),
+# chassis collision boxes, fitted to the parts of X3plus/visual/base_link.STL (import.md A2):
+# the body between and including the two deck plates, the block the arm stands on, the
+# electronics behind it, the mast with its foot, and the screen leaning against the mast
+SCREEN_TILT = 0.7953       # rad about +y: the plate leans forward, 45.6 deg from vertical
+for name, pos, size, tilt in (
+        ("chassis_col", (0.0, 0.0, 0.01), (0.142, 0.076, 0.055), 0),
+        ("arm_mount_col", (0.0983, 0.0, 0.09), (0.04, 0.04, 0.025), 0),
+        ("electronics_col", (0.0028, 0.0, 0.0775), (0.0281, 0.0335, 0.0125), 0),
+        ("mast_foot_col", (-0.0467, 0.0, 0.0725), (0.01, 0.044, 0.0075), 0),
+        ("mast_col", (-0.0467, 0.0, 0.2285), (0.01, 0.02, 0.1635), 0),
+        ("screen_col", (-0.108, 0.0, 0.2961), (0.0069, 0.0825, 0.0646), SCREEN_TILT),
 ):
-    ET.SubElement(base, "geom", {"class": "collision", "name": name, "type": "box",
-                                 "pos": fmt(pos), "size": fmt(size)})
+    geom = ET.SubElement(base, "geom", {"class": "collision", "name": name, "type": "box",
+                                        "pos": fmt(pos), "size": fmt(size)})
+    if tilt:
+        geom.set("quat", fmt(rpy_quat(0, tilt, 0)))
 
 fill_link(base, "base_link")
 
@@ -298,7 +310,11 @@ for jn, driver, mult in MIMIC:
     ET.SubElement(eq, "joint", joint1=jn, joint2=driver, polycoef=fmt((0, mult, 0, 0, 0)),
                   solref="0.005 1")
 
-# no self collision between the fingers' linkage bodies is already given by conaffinity=0
+# The robot's links collide with each other (import.md A4) except within the gripper's linkage,
+# whose parts are pinned or geared together: the hulls of those pairs overlap at every opening
+contact = ET.SubElement(root, "contact")
+for b1, b2 in GRIPPER_LINKAGE:
+    ET.SubElement(contact, "exclude", body1=b1, body2=b2)
 
 act = ET.SubElement(root, "actuator")
 for jn, lim in SERVO_JOINTS:

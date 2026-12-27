@@ -2180,10 +2180,11 @@ def rosmaster_run_times(rb, sim_port, iface) -> list:
     """A run_time beyond its recorded maximum (arm and gripper rows: 2000 ms) is clamped to
     it, as the library does: a move sent with `beyond` the maximum reaches its angle as soon
     as the same move sent with the maximum itself -- the array form on servo 2, the
-    single-servo form on the gripper (servo 6)."""
+    single-servo form on the gripper (servo 6). The arm leans forward: leaning back,
+    straight, its camera meets the mast at 22 deg."""
     out = []
     home = {"id": 0, "angle": 0.0, "joints": [90] * 6, "run_time": 1000}
-    cases = (("arm", "arm_joint2", 1, {"id": 0, "angle": 0.0, "joints": [90, 130, 90, 90, 90, 90]}),
+    cases = (("arm", "arm_joint2", 1, {"id": 0, "angle": 0.0, "joints": [90, 50, 90, 90, 90, 90]}),
              ("gripper", "grip_joint", 5, {"id": 6, "angle": 146.0, "joints": []}))
     for mid, joint, i, msg in cases:
         hi = float(next(f for f in limited(motion_row(iface, mid))

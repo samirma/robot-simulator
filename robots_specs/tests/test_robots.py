@@ -1214,7 +1214,7 @@ def test_collada_visuals_keep_their_materials(robot):
     from _visual import dae_parts
     doc = load(robot)
     root = ET.parse(SPECS / robot.id / doc["model"]["mjcf"]).getroot()
-    meshes = {m.get("name"): m.get("file") for m in root.iter("mesh")}
+    meshes = {m.get("name"): m.get("file", "") for m in root.iter("mesh")}
     mats = {m.get("name"): m for m in root.iter("material")}
     texs = {t.get("name"): t.get("file") for t in root.iter("texture")}
     used = {(meshes[g.get("mesh")], g.get("material")) for g in root.iter("geom")
@@ -1297,3 +1297,53 @@ def test_one_camera_boot_concept(robot):
     assert doc["camera_boot"]["authority"] == want[robot.id]
     nodes = [n for n in doc["nodes"] if n.get("camera_boot")]
     assert nodes and not any(n.get("package") in " ".join(doc["boot"]["commands"]) for n in nodes)
+
+
+def _self_contacts(model, data, **qpos):
+    """The pairs of the robot's own bodies touching with the joints at these angles (rad), the
+    others at `home`."""
+    import mujoco
+
+    mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    for joint, q in qpos.items():
+        data.qpos[model.joint(joint).qposadr[0]] = q
+    mujoco.mj_forward(model, data)
+    return {tuple(sorted(model.body(b).name for b in model.geom_bodyid[c.geom]))
+            for c in data.contact[:data.ncon] if c.dist < 0}
+
+
+@pytest.mark.parametrize("robot", ROBOTS)
+def test_no_link_touches_another_at_home(robot):
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(SPECS / robot.id / load(robot)["model"]["mjcf"]))
+    assert not _self_contacts(model, mujoco.MjData(model))
+
+
+def test_rosmaster_arm_stops_at_its_own_body():
+    """Its arm and gripper collide with the chassis, mast and lidar, and not with themselves over
+    the gripper's travel (import.md A2, A4)."""
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "rosmaster_x3_plus" / "model.xml"))
+    data = mujoco.MjData(model)
+    linkage = {"rlink_joint2": -1, "rlink_joint3": 1, "llink_joint1": -1, "llink_joint2": 1,
+               "llink_joint3": -1}
+    for i in range(16):
+        grip = -1.54 * i / 15
+        angles = {"grip_joint": grip, **{j: k * grip for j, k in linkage.items()}}
+        assert not _self_contacts(model, data, **angles), grip
+    # folded back onto the deck and the mast
+    hit = _self_contacts(model, data, arm_joint2=1.57, arm_joint3=1.57, arm_joint4=0.0)
+    assert any("base_link" in pair for pair in hit), hit
+
+
+def test_rebot_link5_stops_at_link2():
+    """The one body pair Seeed's scene excludes whose real parts can meet (import.md A4)."""
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "rebot_b601_rs" / "model.xml"))
+    data = mujoco.MjData(model)
+    folded = _self_contacts(model, data, joint3=0.13, joint4=-0.65)
+    assert ("link2", "link5") in folded, folded
+    assert ("link2", "link5") not in _self_contacts(model, data, joint3=1.2, joint4=-0.65)

@@ -222,6 +222,15 @@ world body's own geoms (Seeed's floor under the base). Every other pair of robot
 at `home` none touches, the closest being `link2`–`link4` (3.2 mm apart), `gripper_end`–`link5`
 (9 mm), `link1`–`link3` (13 mm) and `link1`–`link5` (14 mm). The boot checks no self-collision.
 
+One excluded pair can really meet: folded, with `joint3` below about 25° and `joint4` below about
+−7°, `link5` would sink up to 28 mm into `link2`. The model therefore also carries slices of these
+two meshes (`FOLD_SLICES` in the generator: two of `link2`, five of `link5`), each its own convex
+hull, that touch nothing but each other, through `<contact>` `<pair>`s. The pair of `link2`'s rim
+and `link5`'s tail, 0.8 mm apart at `home`, is left out. Compared with the meshes themselves over
+2856 poses of `joint3`–`joint5`, the slices stop 800 of the 809 poses where the links overlap by
+more than 4 mm; the deepest overlap they let pass is 8 mm, and none touches at `home`. The other
+excluded pairs do not need it: `link3`–`link5` never overlap, the closed fingers by at most 0.6 mm.
+
 **A5 — Site `gripper_end`.** A site (5 mm, group 4) at the origin of body `gripper_end` (URDF link
 `gripper_end`, fixed to `link6` by `j_gripper_end`): the SDK's end-effector frame
 (`end_effector_frame: gripper_end`,

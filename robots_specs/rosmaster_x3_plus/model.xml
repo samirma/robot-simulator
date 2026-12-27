@@ -7,7 +7,7 @@
         <geom type="mesh" group="2" contype="0" conaffinity="0" density="0" />
       </default>
       <default class="collision">
-        <geom group="3" contype="1" conaffinity="0" density="0" condim="3" friction="0.8 0.005 0.0001" rgba="0.8 0.2 0.2 0.4" />
+        <geom group="3" contype="1" conaffinity="1" density="0" condim="3" friction="0.8 0.005 0.0001" rgba="0.8 0.2 0.2 0.4" />
         <default class="finger">
           <geom solref="0.004 1" solimp="0.95 0.99 0.001" solmix="1e6" />
         </default>
@@ -60,10 +60,12 @@
     <body name="base_footprint" childclass="x3plus">
       <freejoint name="root" />
       <body name="base_link" pos="0 0 0.076">
-        <geom class="collision" name="chassis_col" type="box" pos="0 0 0.0175" size="0.142 0.076 0.0625" />
-        <geom class="collision" name="deck_col" type="box" pos="0.04 0 0.115" size="0.097 0.04 0.035" />
-        <geom class="collision" name="tower_post_col" type="box" pos="-0.145 0 0.235" size="0.008 0.083 0.155" />
-        <geom class="collision" name="tower_top_col" type="box" pos="-0.095 0 0.335" size="0.06 0.083 0.055" />
+        <geom class="collision" name="chassis_col" type="box" pos="0 0 0.01" size="0.142 0.076 0.055" />
+        <geom class="collision" name="arm_mount_col" type="box" pos="0.0983 0 0.09" size="0.04 0.04 0.025" />
+        <geom class="collision" name="electronics_col" type="box" pos="0.0028 0 0.0775" size="0.0281 0.0335 0.0125" />
+        <geom class="collision" name="mast_foot_col" type="box" pos="-0.0467 0 0.0725" size="0.01 0.044 0.0075" />
+        <geom class="collision" name="mast_col" type="box" pos="-0.0467 0 0.2285" size="0.01 0.02 0.1635" />
+        <geom class="collision" name="screen_col" type="box" pos="-0.108 0 0.2961" size="0.0069 0.0825 0.0646" quat="0.921974 0 0.387253 0" />
         <inertial pos="-0.0304417 4.23384e-05 0.0448235" mass="1.0754239466482" fullinertia="0.0208832 0.0265621 0.0129536 2.46181e-06 0.00616019 -1.10079e-06" />
         <geom class="visual" type="mesh" mesh="base_link.STL.part0_vis" rgba="0 0.7 0 1" />
         <geom class="visual" type="mesh" mesh="base_link.STL.part1_vis" rgba="0 0.7 0 1" />
@@ -424,6 +426,13 @@
     <joint joint1="llink_joint2" joint2="grip_joint" polycoef="0 1 0 0 0" solref="0.005 1" />
     <joint joint1="llink_joint3" joint2="grip_joint" polycoef="0 -1 0 0 0" solref="0.005 1" />
   </equality>
+  <contact>
+    <exclude body1="llink1" body2="rlink1" />
+    <exclude body1="rlink2" body2="rlink3" />
+    <exclude body1="llink2" body2="llink3" />
+    <exclude body1="rlink1" body2="rlink3" />
+    <exclude body1="llink1" body2="llink3" />
+  </contact>
   <actuator>
     <position class="servo" name="arm_joint1" joint="arm_joint1" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />
     <position class="servo" name="arm_joint2" joint="arm_joint2" ctrlrange="-1.5708 1.5708" forcerange="-1.471 1.471" />

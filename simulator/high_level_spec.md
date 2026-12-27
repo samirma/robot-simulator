@@ -396,6 +396,9 @@ This section defines the ROS interfaces produced by the simulator.
      only to adaptations and estimates explicitly documented under the robot specification;
    * it preserves recorded dimensions, joint axes and limits, masses, inertias, collision
      geometry, actuator mappings, command units, control modes and sensor poses;
+   * its links do not pass through each other or its body where the real ones cannot: they
+     collide as they do with the scene, except pairs joined or meshed on the robot and those
+     the robot specification documents;
    * it moves only through physical contact of its own wheels, feet and grippers, driven
      by its recorded command semantics; no simulator-added base or kinematic motion moves
      it. Contact modelling the source models lack, such as mecanum rollers, is a documented

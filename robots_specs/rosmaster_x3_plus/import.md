@@ -90,10 +90,12 @@ ones inside the base mesh.
 
 **A2 — Chassis collision.** MuJoCo collides with a mesh's convex hull; the hull of
 `X3plus/collision/base_link.STL` includes the wheels and the camera tower, so it would drag
-on the floor. It is replaced by four boxes fitted to the visual mesh (**estimates**):
-`chassis_col` (x ±0.142, y ±0.076, z −0.045…0.080 in `base_link`, 31 mm ground clearance),
-`deck_col`, `tower_post_col`, `tower_top_col`. The URDF collision meshes of the camera, lidar,
-arm and gripper links are used as given.
+on the floor. It is replaced by six boxes fitted to the visual mesh (**estimates**), close enough
+that the arm, which the model stops at the chassis (A4), finds the real robot's free space:
+`chassis_col` (x ±0.142, y ±0.076, z −0.045…0.065 in `base_link`, 31 mm ground clearance), the
+arm's mount `arm_mount_col`, `electronics_col`, the camera mast with its foot (`mast_col`,
+`mast_foot_col`) and the tilted screen behind it (`screen_col`). The URDF collision meshes of the
+camera, lidar, arm and gripper links are used as given.
 
 **A3 — Oversized visual meshes.** MuJoCo's STL decoder refuses meshes over 200000 faces.
 The official visual STLs of `base_link` (567561 faces), `arm_link2` (206810), `arm_link3`
@@ -107,10 +109,15 @@ Appearance vs the product: the vendor photo (`Yahboom_ROSMASTERX3_PLUS.jpg` in t
 repository) shows green PCB decks, black pillar, wheels and servos; the URDF gives each link a
 single colour (the whole `base_link` green), so the model shows that and no per-part colours.
 
-**A4 — Collision filtering.** Robot collision geoms have `contype="1" conaffinity="0"`: they
-touch the world (floor, furniture, grasped objects) but not each other, so the closed
-gripper linkage and the arm resting near the deck do not fight. This is a modelling choice;
-the real arm can hit its own base.
+**A4 — Self-collision.** Robot collision geoms have `contype="1" conaffinity="1"`: the arm,
+gripper, camera, lidar and chassis stop at each other as on the real robot, which can hit its own
+base, and touch the world (floor, furniture, grasped objects). MuJoCo itself leaves out a link
+against its parent. Two exceptions: the wheels' rollers (`conaffinity="0"`) do not touch each other,
+since neighbouring roller capsules overlap (A1), and `<contact>` excludes the five link pairs of the
+closed gripper linkage that are pinned together or meshed on the real gripper but are not parent
+and child in the URDF's tree: `llink1`–`rlink1`, `rlink2`–`rlink3`, `llink2`–`llink3`,
+`rlink1`–`rlink3` and `llink1`–`llink3`. Nothing touches at `home`, nor over the gripper's whole
+travel there.
 
 **A5 — Servo model.** Arm and gripper joints are position servos (`kp` 20, `dampratio` 1),
 joint armature 0.005 kg·m² and damping 0.05 (**estimates**; the URDF has no dynamics and
@@ -199,7 +206,7 @@ The differences, the same as `ros.yml` `model.robot_description.differences_from
 
 * A1: the model adds the four wheel joints and 48 roller joints, which `robot_description`
   does not have (never on the wire).
-* A2: the model replaces `base_link`'s collision mesh by four boxes.
+* A2: the model replaces `base_link`'s collision mesh by six boxes.
 * A3: the model shows the oversized visual STLs of `base_link`, `arm_link2`–`arm_link4` as
   lossless parts.
 * A7: the driver reports `grip_joint` −π/2 for the open gripper, outside the URDF range the
@@ -281,7 +288,7 @@ source gives, beside those of A1, A2, A5 and the keyframe (all **estimates**):
 | wheel joint damping | 0.001 N·m·s/rad | a small bearing loss beside the wheel servo's `kv` 0.5 (A1); no motor or gearbox data in any source |
 | mimic joint damping, armature | 0.001 N·m·s/rad, 1e-5 kg·m² (A5) | keep the light linkage links of the gripper stable at dt 0.002; no source |
 | mimic `<equality>` `solref` | 0.005 1 (MuJoCo's default 0.02 1; `solimp` MuJoCo's default) | a stiffer constraint than MuJoCo's default, so the five linkage joints follow `grip_joint` closely as the rigid real linkage does; a numerical choice |
-| chassis boxes (A2), centre and half sizes in `base_link` | `chassis_col` (0, 0, 0.0175), (0.142, 0.076, 0.0625); `deck_col` (0.04, 0, 0.115), (0.097, 0.04, 0.035); `tower_post_col` (−0.145, 0, 0.235), (0.008, 0.083, 0.155); `tower_top_col` (−0.095, 0, 0.335), (0.06, 0.083, 0.055) m | fitted by eye to `X3plus/visual/base_link.STL` |
+| chassis boxes (A2), centre and half sizes in `base_link` | `chassis_col` (0, 0, 0.01), (0.142, 0.076, 0.055); `arm_mount_col` (0.0983, 0, 0.09), (0.04, 0.04, 0.025); `electronics_col` (0.0028, 0, 0.0775), (0.0281, 0.0335, 0.0125); `mast_foot_col` (−0.0467, 0, 0.0725), (0.01, 0.044, 0.0075); `mast_col` (−0.0467, 0, 0.2285), (0.01, 0.02, 0.1635); `screen_col` (−0.108, 0, 0.2961), (0.0069, 0.0825, 0.0646), turned 0.7953 rad about +y | fitted to cross-sections of `X3plus/visual/base_link.STL` |
 | servo damping | from `dampratio` 1 with `kp` 20 (A5); MuJoCo derives it from the joint's inertia at `qpos0` (0.649 N·m·s/rad for `arm_joint1`) | critically damped position servo; no servo data in any source |
 
 Geom `density="0"`: masses and inertias come only from the URDF inertials and the figures

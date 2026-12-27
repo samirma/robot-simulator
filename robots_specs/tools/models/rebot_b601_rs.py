@@ -4,6 +4,7 @@ Deterministic; standard library only. See robots_specs/rebot_b601_rs/import.md f
 and the source line of every figure below.
 """
 import math
+import struct
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -49,6 +50,15 @@ SELF_COLLISION_EXCLUDE = [
     ("link2", "link5"), ("link3", "link4"), ("link3", "link5"), ("link4", "link5"),
     ("link5", "link6"), ("gripper_left", "gripper_right"),
 ]
+
+# --- link2 against link5: their whole-link hulls touch at home, so the pair is excluded above, but
+# folded (joint3 near 0, joint4 below about -10 deg) the real parts would run into each other.
+# Slices of the two meshes across one axis of the link frame, each its own convex hull, follow the
+# real parts closely enough to collide there and nowhere else (import.md, adaptation A4).
+FOLD_SLICES = {"link2": (0, (-0.045, 0.02, 0.047)),                       # x, m
+               "link5": (2, (-0.003, 0.013, 0.038, 0.066, 0.084, 0.1))}   # z, m
+FOLD_SKIP = {(1, 4)}      # link2's rim and link5's tail: 0.8 mm apart at home, hulls touching
+FOLD_DIRECTIONS = 60      # a slice keeps its farthest mesh point in each of these directions
 
 # --- wrist camera: the Intel RealSense D405 of Seeed's B601-RS grasping guide, as mounted by the
 # community mount Seeed's guide clones (xiehuangbao888/rebot_visual_grasp
@@ -193,6 +203,45 @@ def add_geom(body, cls, rel, pos=None, quat=None, material=None):
     ET.SubElement(body, "geom", g)
 
 
+def slice_points(rel, xyz, q, axis, lo, hi):
+    """The points spanning the hull of an STL mesh between two planes across a link axis: the
+    farthest one in each of FOLD_DIRECTIONS even directions, in the link frame."""
+    data = (FOLDER / rel).read_bytes()
+    n = struct.unpack_from("<I", data, 80)[0]
+    t, q = floats(xyz), q or (1.0, 0.0, 0.0, 0.0)
+    points = set()
+    for k in range(n):
+        v = struct.unpack_from("<9f", data, 84 + 50 * k + 12)
+        tri = [[a + b for a, b in zip(quat_rotate(q, v[i:i + 3]), t)] for i in (0, 3, 6)]
+        for a, b in zip(tri, tri[1:] + tri[:1]):
+            if lo <= a[axis] <= hi:
+                points.add(tuple(a))
+            for cut in (lo, hi):
+                if (a[axis] - cut) * (b[axis] - cut) < 0:
+                    s = (cut - a[axis]) / (b[axis] - a[axis])
+                    points.add(tuple(x + s * (y - x) for x, y in zip(a, b)))
+    kept = []
+    for i in range(FOLD_DIRECTIONS):
+        z = 1 - (2 * i + 1) / FOLD_DIRECTIONS
+        r, turn = math.sqrt(1 - z * z), i * math.pi * (3 - math.sqrt(5))
+        d = (r * math.cos(turn), r * math.sin(turn), z)
+        far = max(sorted(points), key=lambda p: sum(x * y for x, y in zip(p, d)))
+        if far not in kept:
+            kept.append(far)
+    return kept
+
+
+def add_fold_slices(body, lname, rel, xyz, q):
+    """The link's FOLD_SLICES, which touch nothing but what `<contact>` pairs them with."""
+    axis, cuts = FOLD_SLICES[lname]
+    for k, (lo, hi) in enumerate(zip(cuts, cuts[1:])):
+        name = f"{lname}_slice{k}"
+        ET.SubElement(asset, "mesh", name=name, vertex="  ".join(
+            " ".join(f"{c:.5f}" for c in p) for p in slice_points(rel, xyz, q, axis, lo, hi)))
+        ET.SubElement(body, "geom", {"class": "collision", "name": name, "mesh": name,
+                                     "contype": "0", "conaffinity": "0"})
+
+
 def fill_link(body, lname):
     link = links[lname]
     inert = link.find("inertial")
@@ -218,7 +267,10 @@ def fill_link(body, lname):
     else:
         for part in link.findall("collision"):
             xyz, q = origin(part)
-            add_geom(body, "collision", mesh_rel(part.find("geometry/mesh").get("filename")), xyz, q)
+            rel = mesh_rel(part.find("geometry/mesh").get("filename"))
+            add_geom(body, "collision", rel, xyz, q)
+            if lname in FOLD_SLICES:
+                add_fold_slices(body, lname, rel, xyz, q)
     for j in children.get(lname, []):
         child = j.find("child").get("link")
         xyz, q = origin(j)
@@ -278,6 +330,10 @@ fill_link(base, root_link)
 contact = ET.SubElement(root, "contact")
 for b1, b2 in SELF_COLLISION_EXCLUDE:
     ET.SubElement(contact, "exclude", body1=b1, body2=b2)
+for i in range(len(FOLD_SLICES["link2"][1]) - 1):
+    for k in range(len(FOLD_SLICES["link5"][1]) - 1):
+        if (i, k) not in FOLD_SKIP:
+            ET.SubElement(contact, "pair", geom1=f"link2_slice{i}", geom2=f"link5_slice{k}")
 
 # rack and pinion: both fingers move together; tendon length = motor angle in command units
 # (the motor's output inertia is on the finger slides, above)
