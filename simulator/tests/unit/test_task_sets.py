@@ -2,7 +2,10 @@
 task staged in place of the six, and nothing changed without the flag."""
 
 import hashlib
+import os
 import re
+import subprocess
+import sys
 from argparse import Namespace
 
 import mujoco
@@ -84,6 +87,21 @@ def test_start_refuses_before_anything_loads(monkeypatch, capsys, args, words):
         code = exc.code
     err = capsys.readouterr().err
     assert code == 2 and all(w in err for w in words), err
+
+
+@pytest.mark.parametrize("engine", ["molmospaces", "robocasa"])
+@pytest.mark.parametrize("flag", [["--objects", ""], ["--objects="]])
+def test_an_empty_name_is_refused_not_taken_for_the_six(engine, flag):
+    """`--objects "$UNSET"` in a script: through the engines' shared start command."""
+    out = subprocess.run(
+        ["bash", "-c", 'set -euo pipefail; source "$SHARED_ROOT/engine_common.sh"; '
+         'ensure_setup() { :; }; PY="$1"; shift; start_simulation "$@"', "start",
+         sys.executable, *flag, "--sim-port", "1"],
+        env={**os.environ, "SHARED_ROOT": str(SIM / "shared"),
+             "ENGINE_ROOT": str(SIM / engine), "ENGINE_NAME": engine,
+             "VENV_DIR": "unused"},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    assert out.returncode == 2 and "--objects" in out.stdout and SETS[0] in out.stdout, out.stdout
 
 
 def test_a_set_that_cannot_be_staged_is_refused_not_left_out(monkeypatch):

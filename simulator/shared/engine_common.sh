@@ -84,7 +84,8 @@ ensure_setup() {
 
 # start [--scene <source>:<id>] [--objects <set>] [--sim-port <p>] [--mujoco]
 start_simulation() {
-  local scene="" objects="" port="9080" window=0
+  local scene="" port="9080" window=0
+  declare -a extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --scene)
@@ -93,8 +94,8 @@ start_simulation() {
       --scene=*) scene="${1#*=}"; shift ;;
       --objects)
         [ $# -ge 2 ] || die "--objects needs the name of an object set"
-        objects="$2"; shift 2 ;;
-      --objects=*) objects="${1#*=}"; shift ;;
+        extra+=(--objects "$2"); shift 2 ;;       # an empty name too: simulation.py refuses it
+      --objects=*) extra+=(--objects "${1#*=}"); shift ;;
       --sim-port)
         [ $# -ge 2 ] || die "--sim-port needs a port number"
         port="$2"; shift 2 ;;
@@ -108,14 +109,12 @@ start_simulation() {
   [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "--sim-port: expected 1-65535, got $port"
   ensure_setup
   local py="$PY"
-  declare -a extra=()
   if [ "$window" -eq 1 ]; then
     extra+=(--mujoco)
     # On macOS the MuJoCo viewer must own the main thread, which mjpython provides.
     [ "$(uname -s)" = Darwin ] && py="$VENV_DIR/bin/mjpython"
   fi
   [ -n "$scene" ] && extra+=(--scene "$scene")
-  [ -n "$objects" ] && extra+=(--objects "$objects")
   exec "$py" "$SHARED_ROOT/simulation.py" --engine "$ENGINE_NAME" --sim-port "$port" \
     ${extra[@]+"${extra[@]}"}
 }

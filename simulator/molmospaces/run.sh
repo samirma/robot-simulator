@@ -7,7 +7,7 @@
 #                                    robots_specs/)
 #   ./run.sh assets [<source>]       pre-fetch asset sources for offline use: every one, or
 #                                    one of: ithor, procthor, objects, grasps, default
-#   ./run.sh start [--scene <s>] [--sim-port <p>] [--mujoco]
+#   ./run.sh start [--scene <s>] [--objects <set>] [--sim-port <p>] [--mujoco]
 #                                    start this engine's simulation with the scene alone,
 #                                    headless unless --mujoco opens a MuJoCo window
 #   ./run.sh repair                  re-point the venv and assets/ after the checkout moved
@@ -17,6 +17,7 @@
 #   --scene <source>:<id>   ithor:<n> (an iTHOR floor plan), procthor:<n> (a ProcTHOR-10k
 #                           house) or test:1 (flat floor and one worktop); default ithor:1.
 #                           Scenes install on demand.
+#   --objects <set>         robocasa only; refused here
 #   --sim-port <p>          the simulation's local control port (default 9080); refused
 #                           when taken. spawn.sh adds robots through it.
 #   --mujoco                open a MuJoCo window in the simulation process; closing it

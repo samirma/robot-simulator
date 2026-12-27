@@ -17,7 +17,7 @@ The specs are the source of truth: where code contradicts a spec, the code is wr
 
 ```sh
 simulator/molmospaces/run.sh setup        # or robocasa/run.sh setup; once per engine (venv, upstream checkouts, assets, robot meshes, worktop objects)
-simulator/kitchen.sh start [--engine molmospaces|robocasa] [--scene ithor:1|robocasa:50-1|test:1] [--mujoco] [--sim-port 9080]
+simulator/kitchen.sh start [--engine molmospaces|robocasa] [--scene ithor:1|robocasa:50-1|test:1] [--objects <set>] [--mujoco] [--sim-port 9080]
 simulator/spawn.sh <robot-id> [--placement worktop|floor]   # another terminal; wire on ws://127.0.0.1:9090
 robot_console/teleop.sh --url ws://127.0.0.1:9090           # also view.sh; fleet: robot_console/python.sh -m robot_console.fleet --expect <id>
 tests/evidence.sh [--engine E] [--robot ID] [--index-only]  # scene + camera pictures, smoke run, console check per robot/engine -> evidences/index.md
