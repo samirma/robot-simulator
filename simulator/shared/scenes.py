@@ -472,6 +472,10 @@ def build_kitchen_arena(layout: int, style: int, seed: int = 0, objects: bool = 
 #: more than about 550 and 0.04 % more than 1000; cut off at 100 the object flew off or the
 #: state diverged. A solve that has converged stops by itself, whatever the limit.
 CG_ITERATIONS = 1000
+#: CG's tolerance there; MuJoCo's default is 1e-8. In robocasa:11-2 a step takes 2.0-2.4 ms of its
+#: 2 ms while that mill is held, over half of it CG's; 1e-5 takes up to a third off CG's
+#: share, the mill held and the fingers sinking into it as before.
+CG_TOLERANCE = 1e-5
 
 
 def solve_by_island(spec) -> None:
@@ -481,12 +485,14 @@ def solve_by_island(spec) -> None:
     second and knocked the others over. From 3.3.6 on MuJoCo solves by island by default
     (MolmoSpaces runs 4.2.0); on 3.3.1 that is the island flag, which works with the CG
     solver -- given the iterations it needs to converge on a light object in a gripper
-    (`CG_ITERATIONS`). Nothing else of the scene changes."""
+    (`CG_ITERATIONS`) and stopped once it has (`CG_TOLERANCE`). Nothing else of the scene
+    changes."""
     import mujoco
 
     if hasattr(mujoco.mjtEnableBit, "mjENBL_ISLAND"):   # MuJoCo < 3.3.6: islands are opt-in
         spec.option.solver = mujoco.mjtSolver.mjSOL_CG
         spec.option.iterations = max(spec.option.iterations, CG_ITERATIONS)
+        spec.option.tolerance = max(spec.option.tolerance, CG_TOLERANCE)
         spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ISLAND)
 
 

@@ -37,8 +37,8 @@
   stand-in under each vendor group name the pinned code plays (`left_shot`, `greet`, `stand`,
   ...), an invented motion resembling the name, each citing the vendor line that names it.
 * **Documentation:** <https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/>
-  ("AiNex v1.0 documentation"; the cited pages, chapters 1 and 5, are pinned by sha256 in
-  `ros.yml` sources)
+  ("AiNex v1.0 documentation"; the cited pages, chapters 1 and 5, are archived copies pinned by
+  sha256 in `ros.yml` sources)
 
 Preserve the official humanoid joints and meshes. The interface description must
 cover walking and its stop, head control, action-group playback and camera streams.

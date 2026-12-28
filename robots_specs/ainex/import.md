@@ -10,7 +10,7 @@ no figure here was measured on a real robot.
 | --- | --- | --- |
 | URDF xacro, meshes, boot, configs | <https://github.com/Hiwonder/ainex> (`main`) | `e8fe2a816797cf83054135160df5a82ec3596a69` |
 | Controller / servo facts | same repo: `ainex_kinematics/scripts/ainex_controller.py`, `config/*.yaml` | same |
-| Product figures | <https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/> ("AiNex v1.0 documentation"), chapters 1 and 5: `ros.yml` sources `ainex_docs_ch1`, `ainex_docs_ch5` | the pages as saved on 2026-10-14, by sha256 (`ros.yml`); the site publishes no source repository and no archived copy exists |
+| Product figures | <https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/> ("AiNex v1.0 documentation"), chapters 1 and 5: `ros.yml` sources `ainex_docs_ch1`, `ainex_docs_ch5` | the archived copies, Wayback Machine snapshots `20261227225841` (chapter 1) and `20261227225910` (chapter 5), by sha256 (`ros.yml`); the site publishes no source repository |
 | Mass, size, camera (listing) | <https://www.hiwonder.com/products/ainex>: `ros.yml` source `ainex_product` | the archived copy, Wayback Machine snapshot `20261004041254`, by sha256 (`ros.yml`) |
 
 ## `ainex.urdf` — how it was produced

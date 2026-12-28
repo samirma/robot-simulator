@@ -173,7 +173,24 @@ class Node:
         return handle
 
 
+def send_at_once() -> None:
+    """Every message leaves for every subscriber when it is published. rospy sets
+    TCP_NODELAY only for a subscriber that asks for it, and roscpp's default transport
+    hints ask for none; Nagle's algorithm then holds a message until the one before it is
+    acknowledged. Linux acknowledges a steady 100 Hz /odom as it is read, but a stall of some
+    20 ms makes the held messages leave as one larger segment, and by its rules
+    (tcp_measure_rcv_mss) the second single message after a larger segment is acknowledged
+    40 ms late: the next ones are held and leave as one again, so one stall is enough for
+    bursts that do not end. robot_pose_ekf, which publishes only on newer data, then skips
+    cycles of its recorded 30 Hz."""
+    from rospy.impl import tcpros_pubsub
+
+    configure = tcpros_pubsub._configure_pub_socket
+    tcpros_pubsub._configure_pub_socket = lambda sock, _asked: configure(sock, True)
+
+
 def main():
+    send_at_once()
     node = Node(sys.argv[1])
     rospy.spin()
     return node

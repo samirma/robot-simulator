@@ -1058,16 +1058,41 @@ def ainex_joystick_control(port, sim_port) -> list:
     return out
 
 
+#: how far, in pulses, ainex_servo_state commands the unpowered servos from where they stand
+#: (positive URDF angles: the head tilts up, against gravity)
+SERVO_STEP = {"r_gripper": 150, "head_tilt": 150}
+
+
+def torque_off_problems(j0: dict, j1: dict, t: float) -> list:
+    """The joints of SERVO_STEP 2 s after their servos were unpowered, their position commands
+    sent meanwhile (control-port readings before and after): neither has actuator force; the
+    head tilt, which has no friction, nodded down under gravity though commanded up; the
+    gripper, which the URDF's arm friction holds (0.2 N.m, as every arm joint against gravity;
+    robots_specs/ainex/import.md), stayed within `t` of where it was."""
+    out = []
+    for j in SERVO_STEP:
+        if abs(j1[j]["effort"]) > 1e-9:
+            out.append(f"torque off: {j}'s actuator force is {j1[j]['effort']:.4f}, not 0")
+    moved = {j: j1[j]["position"] - j0[j]["position"] for j in SERVO_STEP}
+    if moved["head_tilt"] > -0.05:
+        out.append(f"torque off: the head tilt moved {moved['head_tilt']:.3f} rad in 2 s, not "
+                   "down under gravity: not limp")
+    if abs(moved["r_gripper"]) > t:
+        out.append(f"torque off: a position command moved the unpowered right gripper "
+                   f"{moved['r_gripper']:.3f} rad")
+    return out
+
+
 def ainex_servo_state(port, sim_port) -> list:
     """/ros_robot_controller/bus_servo/set_state as the record has it, judged by control-port
     readings where the record publishes no feedback: enable_torque 0 unpowers a servo -- its
-    joint's actuator force is zero and the joint goes limp: the right elbow yaw (servo 20),
-    which its servo holds against gravity at the init pose, swings down, and a position
-    command to the unpowered head tilt (servo 24) moves nothing; enable_torque 1 powers them
-    again, and a position command then moves the elbow back. The configuration written
-    (offset, position limit) is read back by bus_servo/get_state, and target_id re-addresses
-    a servo: the head pan (23) answers bus_servo/get_position as 30, not as 23, until it is
-    given 23 again."""
+    joint's actuator force is zero and the joint goes limp: the head tilt (servo 24), which
+    its servo holds against gravity, nods down, and a position command moves neither it nor
+    the unpowered right gripper (servo 22) (torque_off_problems); enable_torque 1 powers them
+    again, and the same command then moves the gripper, and another the head back. The
+    configuration written (offset, position limit) is read back by bus_servo/get_state, and
+    target_id re-addresses a servo: the head pan (23) answers bus_servo/get_position as 30,
+    not as 23, until it is given 23 again."""
     out = []
     topic = "/ros_robot_controller/bus_servo/set_state"
     t_head = motion.tol("ainex", "head joint")["absolute"]
@@ -1089,32 +1114,24 @@ def ainex_servo_state(port, sim_port) -> list:
     try:
         rb.advertise(topic, "ros_robot_controller/SetBusServoState")
         time.sleep(0.8)
-        before = positions([20, 24])
+        before = positions([22, 24])
         j0 = motion.readings(sim_port, "ainex")["joints"]
-        send(row(20, enable_torque=0), row(24, enable_torque=0))
+        send(row(22, enable_torque=0), row(24, enable_torque=0))
         time.sleep(0.5)
-        send(row(24, position=before[24] + 150), duration=0.3)
+        step = row(22, position=before[22] + SERVO_STEP["r_gripper"])
+        send(step, row(24, position=before[24] + SERVO_STEP["head_tilt"]), duration=0.3)
         time.sleep(1.5)
-        j1 = motion.readings(sim_port, "ainex")["joints"]
-        for j in ("r_el_yaw", "head_tilt"):
-            if abs(j1[j]["effort"]) > 1e-9:
-                out.append(f"torque off: {j}'s actuator force is {j1[j]['effort']:.4f}, not 0")
-        swing = abs(j1["r_el_yaw"]["position"] - j0["r_el_yaw"]["position"])
-        if swing < 0.05:
-            out.append(f"torque off: the right elbow yaw moved {swing:.3f} rad under gravity "
-                       "in 2 s: not limp")
-        tilt = abs(j1["head_tilt"]["position"] - j0["head_tilt"]["position"])
-        if tilt > t_head:
-            out.append(f"torque off: a position command moved the unpowered head tilt "
-                       f"{tilt:.3f} rad")
-        send(row(20, enable_torque=1), row(24, enable_torque=1))
+        out += torque_off_problems(j0, motion.readings(sim_port, "ainex")["joints"], t_head)
+        send(row(22, enable_torque=1), row(24, enable_torque=1))
         time.sleep(0.3)
-        send(row(20, position=before[20]), row(24, position=before[24]), duration=0.5)
-        err = motion.wait_joints(sim_port, "ainex", {"r_el_yaw": j0["r_el_yaw"]["position"]},
-                                 t_head, 4)
-        if err["r_el_yaw"] > t_head:
-            out.append(f"torque on: the right elbow yaw is {err['r_el_yaw']:.3f} rad off the "
-                       "position commanded after it")
+        send(step, row(24, position=before[24]), duration=0.5)
+        want = {"r_gripper": j0["r_gripper"]["position"]
+                + SERVO_STEP["r_gripper"] * math.radians(240.0) / 1000.0,
+                "head_tilt": j0["head_tilt"]["position"]}
+        for j, e in motion.wait_joints(sim_port, "ainex", want, t_head, 4).items():
+            if e > t_head:
+                out.append(f"torque on: {j} is {e:.3f} rad off the position commanded after it")
+        send(row(22, position=before[22]), duration=0.5)
         # configuration, read back
         send(row(23, offset=5, position_limit=[50, 950]))
         time.sleep(0.5)
@@ -1743,10 +1760,9 @@ def ydlidar_fixed_size(iface: dict, lid: dict) -> dict:
     size int(rate / (frequency - 0.1)), angle_increment 2 pi / (fixed size - 1), ranges
     int((angle_max - angle_min) / angle_increment + 1) cells, the node at angle a in cell
     ceil((a - angle_min) / angle_increment) -- cell c spans angle_min + (c - 1) and
-    angle_min + c increments --, rate / frequency nodes a revolution, evenly spaced at a phase
-    in no source; time_increment 1 / rate and scan_time (rate / frequency - 1) / rate.
-    `empty` is the most cells no node reaches: nodes a 1 / (rate / frequency) turn apart,
-    wider than a cell, fill at least floor((cells - 1) angle_increment / spacing) of them."""
+    angle_min + c increments --, rate / frequency nodes a revolution, evenly spaced (`spacing`)
+    at a phase in no source (`ydlidar_nodes`); time_increment 1 / rate and scan_time
+    (rate / frequency - 1) / rate."""
     node = next(t for t in iface["topics"] if t["name"] == lid["topic"])["nodes"][0]
     value = {p["name"]: p.get("value") for p in iface.get("parameters") or []}
     rate = 1000.0 * float(value[f"{node}/sample_rate"])
@@ -1754,38 +1770,39 @@ def ydlidar_fixed_size(iface: dict, lid: dict) -> dict:
     inc = 2 * math.pi / (int(rate / (freq - 0.1)) - 1)
     cells = int((float(lid["angle_max"]) - float(lid["angle_min"])) / inc + 1)
     per_rev = rate / freq
-    spacing = 2 * math.pi / per_rev
     return {"angle_increment": inc, "cells": cells, "time_increment": 1.0 / rate,
-            "scan_time": (per_rev - 1) / rate,
-            "empty": cells - math.floor((cells - 1) * inc / spacing)}
+            "scan_time": (per_rev - 1) / rate, "spacing": 2 * math.pi / per_rev}
 
 
-def fixed_size_cell_problems(got, ends, ignored, tol):
+def ydlidar_nodes(points, fixed: dict, lid: dict):
+    """The angles of the revolution's nodes inside angle_min..angle_max, `fixed["spacing"]`
+    apart, at the phase the driver's own /point_cloud `points` (x = range cos(angle), y =
+    range sin(angle)) have; None when there are none or they are not that far apart."""
+    if not points:
+        return None
+    turns = np.array([math.atan2(p["y"], p["x"]) for p in points]) / fixed["spacing"]
+    phase = float(np.angle(np.exp(2j * math.pi * turns).mean())) / (2 * math.pi)
+    if np.abs(turns - phase - np.round(turns - phase)).max() > 1e-3:
+        return None
+    first = math.ceil(float(lid["angle_min"]) / fixed["spacing"] - phase)
+    last = math.floor(float(lid["angle_max"]) / fixed["spacing"] - phase)
+    return (np.arange(first, last + 1) + phase) * fixed["spacing"]
+
+
+def fixed_size_cell_problems(got, nodes, world, ignored, fixed, lid, tol) -> list:
     """The wire's cells `got` (inf where there is no return) on the fixed-size path against
-    the ray cast at each cell's two ends `ends` (one more ray than cells; inf where the world
-    has no return), whatever the nodes' phase: a cell with a return has one at an end at
-    least and lies between its ends' ranges, within `tol(range)`; none in an ignored cell.
-    Where one end has no return (an edge of what the world returns), the other end's surface
-    is carried on across the cell, extrapolated from the ray beyond that end. Returns the
-    cells that differ, [(cell, wire, lower end, upper end)], and the cells with no return
-    though both ends have one (the cells no node reached)."""
-    bad, holes = [], []
-    for c, r in enumerate(got):
-        e = [x for x in (ends[c], ends[c + 1]) if np.isfinite(x)]
-        if not np.isfinite(r):
-            if len(e) == 2 and not ignored[c]:
-                holes.append(c)
-            continue
-        if len(e) == 1:
-            if np.isfinite(ends[c]):
-                beyond = ends[c - 1] if c > 0 else math.inf
-            else:
-                beyond = ends[c + 2] if c + 2 < len(ends) else math.inf
-            if np.isfinite(beyond):
-                e.append(2 * e[0] - beyond)
-        if ignored[c] or not e or not min(e) - tol(min(e)) <= r <= max(e) + tol(max(e)):
-            bad.append((c, r, ends[c], ends[c + 1]))
-    return bad, holes
+    the ray cast at each of the revolution's `nodes`, `world` (inf where the world has no
+    return): each cell holds the return of the node that falls in it, within `tol(range)`,
+    and none where that node has none, is ignored, or no node falls. What a cell's two ends
+    see does not bound it: a cell is several millimetres wide on the surface, and an edge, a
+    groove or a handle inside it is nearer or farther than both. Returns the cells that
+    differ, [(cell, wire, world)]."""
+    want = np.full(len(got), math.inf)
+    cells = np.ceil((nodes - float(lid["angle_min"])) / fixed["angle_increment"]).astype(int)
+    put = np.isfinite(world) & ~ignored & (cells < len(got))
+    want[cells[put]] = world[put]
+    return [(c, r, w) for c, (r, w) in enumerate(zip(got, want))
+            if np.isfinite(r) != np.isfinite(w) or np.isfinite(w) and abs(r - w) > tol(w)]
 
 
 def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
@@ -1794,22 +1811,32 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
     return where the world has none or none where it has one (outside the driver's
     recorded ignore_array sectors). A lidar on the SDK's fixed-size path
     (`FIXED_SIZE_LIDARS`) has the derived angle_increment, time_increment and scan_time, and
-    each cell is judged against the ray cast at its two ends (`fixed_size_cell_problems`):
-    a cell no node reached may hold none, as many as the record's derivation leaves."""
+    each cell is judged against the ray cast at the node that falls in it
+    (`fixed_size_cell_problems`), the nodes' phase read off the driver's /point_cloud
+    (`ydlidar_nodes`)."""
     topic = lid["topic"]
     wire, sim = [], []
-    rb.subscribe(topic, lambda m: wire.append(m["msg"]))
     fixed = ydlidar_fixed_size(iface, lid) if rid in FIXED_SIZE_LIDARS else None
     n = int(lid["samples"])
     if fixed is None:
         fan = (float(lid["angle_min"]), float(lid["angle_max"]), n)    # one ray per cell
     else:
-        inc = fixed["angle_increment"]                                 # each cell's ends
-        fan = (float(lid["angle_min"]) - inc, float(lid["angle_min"]) + (n - 1) * inc, n + 1)
+        clouds = []
+        rb.subscribe("/point_cloud", lambda m: clouds.append(m["msg"]))
+        deadline = time.monotonic() + 5.0
+        while not clouds and time.monotonic() < deadline:
+            time.sleep(0.05)
+        rb.unsubscribe("/point_cloud")
+        nodes = ydlidar_nodes(clouds[0]["points"] if clouds else [], fixed, lid)
+        if nodes is None:
+            return [f"{topic}: /point_cloud ({len(clouds)} received) does not give the "
+                    f"revolution's nodes, {fixed['spacing']} rad apart"]
+        fan = (float(nodes[0]), float(nodes[-1]), len(nodes))          # one ray per node
 
     def on_event(h, payload):
         if h.get("event") == "sample" and payload:
             sim.append((h["stamp"], np.frombuffer(payload, np.float32).astype(float)))
+    rb.subscribe(topic, lambda m: wire.append(m["msg"]))
     c = protocol.Client("127.0.0.1", sim_port, on_event=on_event)
     try:
         c.call("subscribe", robot=rid, stream="lidar", rate=float(lid["scan_rate"]),
@@ -1835,12 +1862,12 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
         ang = np.degrees(float(lid["angle_min"]) + np.arange(n) * (
             (float(lid["angle_max"]) - float(lid["angle_min"])) / max(n - 1, 1)))
     else:
-        ang = np.degrees(float(lid["angle_min"]) + np.arange(n) * fixed["angle_increment"])
+        ang = np.degrees(nodes)
     node = next(t for t in iface["topics"] if t["name"] == topic)["nodes"][0]
     ign = str(next((p.get("value") for p in iface.get("parameters") or []
                     if p["name"] == f"{node}/ignore_array"), "") or "")
     vals = [float(x) for x in ign.replace(" ", "").split(",") if x]
-    ignored = np.zeros(n, bool)
+    ignored = np.zeros(len(ang), bool)
     for a, b in zip(vals[0::2], vals[1::2]):
         ignored |= (ang >= a) & (ang <= b)
     have = np.isfinite(got) & (got >= lo) & (got <= hi)
@@ -1867,13 +1894,11 @@ def lidar_problems(rb, sim_port, rid, iface, lid) -> list:
                 out.append(f"{topic}: {f} {s[f]}, the record derives {fixed[f]}")
         if fixed["cells"] != n:
             out.append(f"{topic}: the record derives {fixed['cells']} cells, records {n}")
-        bad, holes = fixed_size_cell_problems(np.where(have, got, math.inf), ref, ignored, tol)
+        bad = fixed_size_cell_problems(np.where(have, got, math.inf), nodes, ref, ignored,
+                                       fixed, lid, tol)
         if bad:
             out.append(f"{topic}: {len(bad)} of {n} cells differ from the simulation's ray cast "
-                       f"at their ends (cell, wire, world at its ends): {bad[:5]}")
-        if len(holes) > fixed["empty"]:
-            out.append(f"{topic}: {len(holes)} cells without a return between two that the "
-                       f"world has, more than the {fixed['empty']} no node reaches: {holes[:10]}")
+                       f"at their nodes (cell, wire, world): {bad[:5]}")
     if have.sum() < 0.3 * n:
         out.append(f"{topic}: only {int(have.sum())} valid ranges")
     # the recorded intensities: the valid value at each reported range, the invalid one
@@ -1958,10 +1983,9 @@ def test_sensors(robot):
 class Overrun:
     """The simulation unable to keep up with real time, as on a host with no CPU to spare
     for it: its process is held stopped (SIGSTOP) for `stop_s` of every `stop_s + run_s`
-    (SIGCONT), so its physics loop lets simulated time fall behind (world.py: it catches up
-    for at most 0.05 s of wall time and lets a backlog over 0.25 s go) and its real-time
-    factor drops below 0.90 -- to about 0.4-0.5 on the default scenes, whose physics runs
-    at 2-7 times real time. Nothing of the simulator is changed for it; the wire's
+    (SIGCONT), so its physics loop lets simulated time fall behind (world.py: it lets a
+    backlog over 0.25 s go) and its real-time factor drops below 0.90 -- to about
+    `run_s / (stop_s + run_s)`, however fast the scene's physics runs. Nothing of the simulator is changed for it; the wire's
     container runs on."""
 
     def __init__(self, pid: int, stop_s: float = 1.0, run_s: float = 0.5):

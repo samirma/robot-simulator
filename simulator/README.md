@@ -127,7 +127,8 @@ own kitchen objects on its counters:
     is solved by island (`scenes.solve_by_island`: on 3.3.1 the island flag, which works
     with the CG solver, its iteration limit raised from 100 to 1000: a gripper holding a
     15 g object needs up to several hundred to converge, and cut off at 100 the object flew
-    out or the physics diverged). Timestep, cone, `impratio` and the objects' own figures
+    out or the physics diverged; its tolerance is 1e-5 instead of 1e-8, which takes up to a
+    third off the solver's time while such an object is held). Timestep, cone, `impratio` and the objects' own figures
     are RoboCasa's.
   * An object that cannot stand still upright -- a dish brush or whisk set on its end tips
     over, a marshmallow keeps rolling -- is drawn again: `robocasa_objects.stands_still`
@@ -437,10 +438,15 @@ What the simulator itself adapts, in wire behaviour:
 ## Timing
 
 Physics runs against the wall clock on its own thread; periodic streams are sampled by
-elapsed wall time and stamped with their acquisition time. When the real-time factor over
-a 10 s window falls below 0.90 the simulation prints a warning on stderr; the control
-port's `rtf` answer lists every window, and the checks claim no rate or physical bound
-for an interval a window below 0.90 overlaps (they fail, saying so). Camera streams
+elapsed wall time and stamped with their acquisition time. A simulated ROS 1 node sends every
+message at once to every subscriber (TCP_NODELAY), also to one that does not ask for it, as
+robot_pose_ekf with roscpp's default does not: with Nagle's algorithm on, one stall of some
+20 ms can turn a 100 Hz `/odom` into bursts 40 ms apart that do not end, by Linux's
+delayed-ACK rules. Simulated time that falls more than 0.25 s behind the wall clock stays
+behind: it is never caught up in a burst. When the real-time factor over a 10 s window falls
+below 0.90 the simulation prints a warning on stderr; the control port's `rtf` answer lists
+every window, and the checks claim no rate or physical bound for an interval a window below
+0.90 overlaps (they fail, saying so). Camera streams
 render on their own GL contexts, one pool for all of them whose threads build a context at
 their first frame, so no more contexts are built than frames are in flight (each holds the
 world's meshes and textures and the scene's shadow map: 1 GiB at iTHOR's shadowsize

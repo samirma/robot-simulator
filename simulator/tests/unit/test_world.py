@@ -483,6 +483,33 @@ def test_rtf_warning_when_physics_cannot_keep_up(capsys, monkeypatch):
             assert abs(nxt[0] - e) < 1e-6
 
 
+def test_a_held_simulation_does_not_burst_to_catch_up(monkeypatch):
+    """A simulation held for a second loses that second, however fast its physics runs: the
+    bare test scene could step it away in milliseconds (spec §3 Timing: a window in which
+    execution did not keep up is one below 0.90, with its warning)."""
+    import world as world_mod
+
+    monkeypatch.setattr(world_mod, "RTF_WINDOW_S", 2.5)
+    w, _ = make_world()
+    logs = []
+    w.log = logs.append
+    jumps = []
+    w.start()
+    try:
+        for _ in range(4):
+            before = w.call(lambda: float(w.data.time))
+            w.call(lambda: time.sleep(1.0))     # the physics thread held, as by SIGSTOP
+            time.sleep(0.1)
+            jumps.append(w.call(lambda: float(w.data.time)) - before)
+            time.sleep(0.4)
+    finally:
+        w.stop()
+    assert max(jumps) < 0.9                     # not the held second as well
+    windows = list(w.rtf_windows)
+    assert windows and all(r < 0.9 for _, _, r in windows)
+    assert len([l for l in logs if "below 0.90" in l]) == len(windows)
+
+
 def object_poses(w):
     out = {}
     for name in worktop_objects.OBJECTS:

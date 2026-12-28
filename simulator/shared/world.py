@@ -509,6 +509,13 @@ class World:
         while not self._stop.is_set():
             now = time.monotonic()
             target = sim0 + (now - wall0)
+            with self.lock:
+                simt = self.data.time
+            if target - simt > 0.25:
+                # Cannot keep up: let simulated time fall behind rather than bursting to
+                # catch up, and let the real-time factor say so. Judged before stepping: a
+                # fast scene steps a second's backlog away in the 0.05 s below.
+                wall0, sim0, target = now, simt, simt
             steps = 0
             while True:
                 self._serve_calls()
@@ -538,10 +545,6 @@ class World:
             with self.lock:
                 simt = self.data.time
             now = time.monotonic()
-            if target - simt > 0.25:
-                # Cannot keep up: let simulated time fall behind rather than bursting to
-                # catch up, and let the real-time factor say so.
-                wall0, sim0 = now, simt
             if now - win_wall >= RTF_WINDOW_S:
                 self.rtf = (simt - win_sim) / (now - win_wall)
                 epoch = time.time()

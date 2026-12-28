@@ -33,31 +33,33 @@ sources:
     revision: e8fe2a816797cf83054135160df5a82ec3596a69
     role: official source (boot launch files, drivers, gait controller, URDF xacro, configs)
   - id: ainex_docs_ch1
-    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/1.ROS%20Robot%20Introductory%20Course.html
-    revision: 1.ROS Robot Introductory Course.html
-    sha256: 20015f6f941816ef9d89add963ba9e764d4b9eef51590cb275bf8fa215b0b9ee
-    retrieved: '2026-10-14'
+    url: https://web.archive.org/web/20261227225841id_/https://wiki.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/1.ROS%20Robot%20Introductory%20Course.html
+    revision: '20261227225841'
+    sha256: 0aebf81daaa35a02cd363ffbe96af92dc4356ebac1a1f1b6ce876bd9841d5088
+    retrieved: '2026-12-27'
     role: >-
       official documentation, Raspberry Pi 5 version ("AiNex v1.0 documentation"), chapter 1 "ROS
-      Robot Introductory Course": the live page, saved (two fetches, same digest). The docs site
-      publishes no source repository, and the Wayback Machine holds no copy of any AiNex docs page
-      (checked 2026-10-14). Read by section: 1.1.1 (Raspberry Pi 5, Ubuntu 20.04 with ROS Noetic;
+      Robot Introductory Course", as archived (docs.hiwonder.com redirects to wiki.hiwonder.com;
+      sha256 of the page itself, unpacked from the gzip the archive serves). The docs site
+      publishes no source repository. Read by section: 1.1.1 (Raspberry Pi 5, Ubuntu 20.04 with ROS Noetic;
       the head camera module with 2 degrees of freedom), 1.2.1.3 "HD Camera" (FOV 170 deg, focal
       length 3.2 mm, pixel size 3.4 um x 3.4 um, 640x480, USB 2.0, manual focus), 1.2.1.4 "HV Bus
       Servo" (24 bus servos, HX-12H, HX-35H and HX-35HM) and 1.2.2.2 "Start the Robot" (the robot
-      standing after boot, image _static/media/chapter_1/section_4/media/image4.png).
+      standing after boot, image assets/image4.GuaxtMrx.webp, read on the live page on 2026-10-14
+      as _static/media/chapter_1/section_4/media/image4.png: the archived copy names its images
+      but does not hold them).
   - id: ainex_docs_ch5
-    url: https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html
-    revision: 5.ROS Robot Control Course.html
-    sha256: a874c9bb4a10f38339e506af9f5086d1490b85a3b30ad69b08dc4c21db86795c
-    retrieved: '2026-10-14'
+    url: https://web.archive.org/web/20261227225910id_/https://wiki.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/docs/5.ROS%20Robot%20Control%20Course.html
+    revision: '20261227225910'
+    sha256: 399831c701d2031dcfed3d9af1f767a07e40b2960559210b7851ccef1f74e916
+    retrieved: '2026-12-27'
     role: >-
       official documentation, Raspberry Pi 5 version ("AiNex v1.0 documentation"), chapter 5 "ROS
-      Robot Control Course": the live page, saved in the same way as ainex_docs_ch1 (no source
-      repository, no archived copy). Read by section: 5.1.1.3 (the Docker container "AiNex"), 5.1.3.1 "Action
+      Robot Control Course", archived in the same way as ainex_docs_ch1. Read by section: 5.1.1.3 (the Docker container "AiNex"), 5.1.3.1 "Action
       Editing" (the action-group folder /home/ubuntu/software/ainex_controller/ActionGroups; the
       wave: servo 14 to pulse 500, servo 20 to 800, then servo 14 at 125 and servo 20 at 960 for
-      the initial standing posture, image _static/media/chapter_5/section_6/media/image11.png),
+      the initial standing posture, image assets/image11.pl-2jES-.webp, read on 2026-10-14 as
+      _static/media/chapter_5/section_6/media/image11.png),
       5.1.4.1 "Introduction to
       Serial Bus Servo" (20 bus servos; 14 HX-35H, 10 in the lower limbs and 4 in the torso and
       arms; 2 HX-35HM at the connection of torso and lower limbs; no HX-12H count; ids 0-253; only
@@ -248,7 +250,7 @@ model:
         - https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/ainex.urdf.xacro#L1274-L1275
       notes: >-
         The documentation shows the robot after it stands up at boot (docs 1.2.2.2 "Start the
-        Robot", image _static/media/chapter_1/section_4/media/image4.png) with its upper arms
+        Robot", image4 of ainex_docs_ch1) with its upper arms
         hanging at its sides. The URDF arms stand straight out sideways at zero and both
         shoulder rolls turn about +X, so init_pose.yaml's l_sho_roll 1.293 / r_sho_roll -1.293
         read on the URDF axes raise both arms above the shoulders; hanging, they are about
