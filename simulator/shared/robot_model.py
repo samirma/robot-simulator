@@ -97,7 +97,22 @@ def _home(spec: mujoco.MjSpec):
                     tuple(float(x) for x in d.qpos[a + 3:a + 7]))
     for k in keys:
         mjutil.spec_delete(spec, k)
+    _own_inertias(spec, m)
     return home, root
+
+
+def _own_inertias(spec: mujoco.MjSpec, m) -> None:
+    """Write the mass and inertia MuJoCo gave a body from its geoms into the body itself, as
+    compiled on its own (`m`). A RoboCasa scene takes masses from geoms of group 0 alone
+    (its compiler's inertiagrouprange), and MuJoCo 3.3.1 now and then judges an attached
+    robot by the scene's compiler instead of the robot's own: the myAGV's 48 rollers (group 3)
+    then had no mass, and every attempt to add it in that simulation was refused."""
+    for b in spec.bodies:
+        i = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b.name) if b.name else 0
+        if i > 0 and not b.explicitinertial and m.body_mass[i] > 0:
+            b.mass, b.ipos, b.iquat = m.body_mass[i], m.body_ipos[i], m.body_iquat[i]
+            b.inertia = m.body_inertia[i]
+            b.explicitinertial = True
 
 
 def _top_body(spec: mujoco.MjSpec):

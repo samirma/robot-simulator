@@ -568,6 +568,20 @@ def test_every_registry_robot_loads_as_one_body(rid):
         assert rm.home[m.joint(j).name] == d.qpos[m.jnt_qposadr[j]], m.joint(j).name
 
 
+@pytest.mark.parametrize("rid", registry.ids())
+def test_a_robot_keeps_its_masses_under_the_scene_s_inertia_groups(rid):
+    """RoboCasa takes masses from geoms of group 0 alone, and MuJoCo 3.3.1 now and then judges
+    an attached robot by that rule: the myAGV's rollers (group 3) had no mass and it was
+    refused. A loaded robot carries the masses of its own model whatever the rule."""
+    want = mujoco.MjSpec.from_file(str(robot_model.model_file(registry.get(rid)))).compile()
+    spec = robot_model.load(registry.get(rid)).spec
+    spec.compiler.inertiagrouprange = (0, 0)
+    got = spec.compile()
+    assert got.nbody == want.nbody
+    for name in ("body_mass", "body_inertia", "body_ipos", "dof_M0"):
+        assert np.allclose(getattr(got, name), getattr(want, name), rtol=1e-9, atol=1e-12), name
+
+
 def test_shadows_are_sized_by_the_scene_not_by_parked_objects():
     import sensors
 

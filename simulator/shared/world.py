@@ -38,7 +38,8 @@ from robot_model import RobotModel
 STEP_BATCH = 3          # physics steps per call between serving other threads
 #: MuJoCo 3.3.1 (RoboCasa's pin) now and then refuses a valid robot with this error. The
 #: spec it refused stays refused, but the same robot attached again after the rollback
-#: compiles: how often `World.add` attaches it
+#: compiles: how often `World.add` attaches it. The one cause found, masses taken from geoms
+#: by the scene's rule, is met in `robot_model._own_inertias`; attaching again did not help there
 SPURIOUS_COMPILE_ERROR = "mass and inertia of moving bodies must be larger than mjMINVAL"
 ADD_ATTEMPTS = 3
 RTF_WINDOW_S = 10.0
