@@ -186,3 +186,47 @@ def test_robocasa_objects_stay_at_rest(scene, logdir):
     for n in names:
         if n.startswith("rc_obj_"):
             assert any(on_top(later["bodies"][n]["pos"], t) for t in tops), (n, later["bodies"][n])
+
+
+#: a task set staged in its scene, no robot, stepped for a minute after 2 s of settling: how
+#: far (metres) drumstick_box gets from where it stood
+CREEP = """
+import contextlib, copy, json, sys
+import mujoco
+sys.path.insert(0, sys.argv[2])
+import placement, scenes, worktop_objects
+from world import World
+with contextlib.redirect_stdout(sys.stderr):
+    worktop_objects.set_engine("robocasa")
+    worktop_objects.set_objects("marshmallow-box")
+    scene = scenes.load("robocasa", sys.argv[1])
+    w = World(scene)
+    bare = copy.copy(w.data)
+    s = placement.SceneSurfaces(w.model, bare, scene.geomgroup,
+                                facts=scene.survey_facts(w.model, bare))
+    w.stage_scene(placement.stage_objects(w, s))
+m, d = w.model, w.data
+box = m.body(worktop_objects.BODIES["drumstick_box"]).id
+second = round(1 / m.opt.timestep)
+mujoco.mj_step(m, d, 2 * second)
+start, far = d.xpos[box].copy(), 0.0
+for _ in range(60):
+    mujoco.mj_step(m, d, second)
+    far = max(far, float(sum((d.xpos[box] - start) ** 2) ** 0.5))
+print(json.dumps(far))
+"""
+#: 0.1-0.3 mm at the solver's tolerance, 1.1-1.9 mm at the 1e-5 that let it creep
+CREEP_LIMIT = 0.0006
+
+
+def test_a_box_nothing_touches_does_not_creep():
+    if not engine_ready("robocasa"):
+        pytest.skip("robocasa is not set up")
+    cmd = (f'source "{SIM / "robocasa" / "env.sh"}" >/dev/null; '
+           f'exec "{SIM / "robocasa" / ".venv" / "bin" / "python"}" -c \'{CREEP}\' '
+           f'robocasa:45-2 "{SIM / "shared"}"')
+    out = subprocess.run(["bash", "-c", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         stdin=subprocess.DEVNULL, text=True, timeout=600, env=dict(os.environ))
+    assert out.returncode == 0, out.stderr[-3000:]
+    far = json.loads(out.stdout.strip().splitlines()[-1])
+    assert far < CREEP_LIMIT, f"the box moved {far * 1000:.2f} mm in a minute"

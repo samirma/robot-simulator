@@ -473,9 +473,10 @@ def build_kitchen_arena(layout: int, style: int, seed: int = 0, objects: bool = 
 #: state diverged. A solve that has converged stops by itself, whatever the limit.
 CG_ITERATIONS = 1000
 #: CG's tolerance there; MuJoCo's default is 1e-8. In robocasa:11-2 a step takes 2.0-2.4 ms of its
-#: 2 ms while that mill is held, over half of it CG's; 1e-5 takes up to a third off CG's
-#: share, the mill held and the fingers sinking into it as before.
-CG_TOLERANCE = 1e-5
+#: 2 ms while that mill is held, over half of it CG's; 3e-7 takes about a fifth off the step,
+#: the mill held and the fingers sinking into it as before. 1e-5 took a third off it, but
+#: resting objects crept: the marshmallow-box set's box over 1 mm a minute (0.3 mm at 3e-7).
+CG_TOLERANCE = 3e-7
 
 
 def solve_by_island(spec) -> None:

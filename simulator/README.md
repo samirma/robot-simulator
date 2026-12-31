@@ -127,8 +127,9 @@ own kitchen objects on its counters:
     is solved by island (`scenes.solve_by_island`: on 3.3.1 the island flag, which works
     with the CG solver, its iteration limit raised from 100 to 1000: a gripper holding a
     15 g object needs up to several hundred to converge, and cut off at 100 the object flew
-    out or the physics diverged; its tolerance is 1e-5 instead of 1e-8, which takes up to a
-    third off the solver's time while such an object is held). Timestep, cone, `impratio` and the objects' own figures
+    out or the physics diverged; its tolerance is 3e-7 instead of 1e-8, which takes about a
+    fifth off a step's time while such an object is held; at 1e-5 resting objects crept
+    over 1 mm a minute). Timestep, cone, `impratio` and the objects' own figures
     are RoboCasa's.
   * An object that cannot stand still upright -- a dish brush or whisk set on its end tips
     over, a marshmallow keeps rolling -- is drawn again: `robocasa_objects.stands_still`
