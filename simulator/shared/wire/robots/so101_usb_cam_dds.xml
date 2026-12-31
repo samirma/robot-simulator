@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Transport of the simulated /usb_cam process inside the wire container. rosbridge subscribes
+     to /image_raw best effort, and one 614 kB frame does not fit Fast DDS's default 512 kB
+     shared-memory segment: a frame whose first fragments are overwritten before rosbridge has
+     read them is lost. This segment holds some thirteen frames. -->
+<dds xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <profiles>
+    <transport_descriptors>
+      <transport_descriptor>
+        <transport_id>shm</transport_id>
+        <type>SHM</type>
+        <segment_size>8388608</segment_size>
+      </transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="usb_cam" is_default_profile="true">
+      <rtps><userTransports><transport_id>shm</transport_id></userTransports></rtps>
+    </participant>
+  </profiles>
+</dds>

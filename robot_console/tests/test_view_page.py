@@ -32,7 +32,7 @@ from robot_console.teleop_core import command_topics, stop_ops
 from robot_console.view import make_server
 from test_discovery import ROS2_NODE_SERVICES, SUBSET_DROPPED, ns_camera_arm, without_row
 from test_profiles import AINEX_SERVOS, GET_POSITION, SET_POSITION, angle2pulse
-from wirespec import drop, merge, retype, wire_spec, with_hidden_action_endpoints
+from wirespec import SO101_JOINT_NAMES, drop, merge, retype, wire_spec, with_hidden_action_endpoints
 
 pytestmark = pytest.mark.browser
 playwright = pytest.importorskip("playwright.sync_api")
@@ -1660,6 +1660,27 @@ def kind_text(page, cid):
     return control(page, cid).locator(".ctl-kind").inner_text()
 
 
+def test_so101_drag_streams_goals_to_its_preempting_server(view):
+    """The SO-101's ros2_control servers preempt a running goal (profile `busy`), so its packaged profile streams
+    goals while dragging; its wrist camera, started by a boot of its own, is shown missing without it."""
+    spec = wire_spec(load("so101"))
+    for a in spec["actions"]:
+        a["exec_s"] = 20.0
+    srv, page = view(spec)
+    assert page.locator('[data-testid="target"]').inner_text() == "so101"
+    assert "usb_cam_node_exe" in page.locator('[data-testid="camera"]').first.inner_text()
+    assert "preempts" in kind_text(page, "arm_trajectory")
+    arm = "/joint_trajectory_controller/follow_joint_trajectory"
+    final = drag(page, "arm_trajectory", "shoulder_pan", 0.5, 0.1, steps=50, step_ms=40)
+    page.wait_for_timeout(800)
+    gs = goals(srv, arm)
+    assert len(gs) >= 5
+    assert gs[-1]["args"]["trajectory"]["points"][0]["positions"][0] == final < -1.0
+    assert gs[-1]["args"]["trajectory"]["joint_names"] == SO101_JOINT_NAMES[:5]
+    assert [srv.goals[x["id"]]["done"] for x in gs] == [True] * (len(gs) - 1) + [False]
+    no_stop_ops(srv)
+
+
 def test_action_drag_streams_preempting_goals_with_bounded_connections(view, monkeypatch):
     """A server that preempts its running goal (the preempting variant): goals stream at about 5
     per second while dragging, each preempting the previous one, the final value delivered."""
@@ -2727,6 +2748,7 @@ def urdf_forward(model, q):
 
 @pytest.mark.parametrize("robot,names,pose", [
     ("rebot_b601_rs", REBOT_JOINTS, [0.5, 0.6, 0.9, 0.1, -0.2, 0.3, 0.02, 0.0286]),     # fingers slide (m)
+    ("so101", SO101_JOINT_NAMES, [0.5, 0.6, -0.9, 0.1, -0.2, 0.3]),
     ("rosmaster_x3_plus", X3_JOINTS, [0.3, -0.6, 0.9, -0.4, 1.2, -1.0]),
 ])
 def test_model_pose_is_the_urdf_pose_of_the_reported_joints(view, robot, names, pose):
@@ -2833,7 +2855,7 @@ def test_ainex_head_joints_in_the_model_publish_the_head_controls(view):
 @pytest.mark.parametrize("robot", SUPPORTED_IDS)
 def test_model_renders_and_every_commanded_joint_is_clickable(view, fake, robot):
     srv = fake(wire_spec(load(robot), include_optional=True))
-    srv.paused.add(REBOT_JS)                               # the reBot's wire reports no joint positions here: the model shows its targets
+    srv.paused |= {REBOT_JS, "/joint_states"} if load(robot).is_arm else {REBOT_JS}   # an arm's wire reports no joint positions here: the model shows its targets
     srv, page = view(srv=srv)
     expected = {j["name"] for j in load(robot).raw["model"]["joints"] if j.get("command") and not j.get("mimic")}
     m = model(page)
@@ -2857,6 +2879,11 @@ CASES = {
     "ambiguous": lambda: merge(wire_spec(load("myagv")), wire_spec(load("rosmaster_x3_plus"))),
     "missing": lambda: drop(wire_spec(load("ainex")), "/walking/command"),
     "rebot-without-wrist-colour": lambda: drop(wire_spec(load("rebot_b601_rs")), "/camera/camera/color/image_raw"),
+    "so101": lambda: wire_spec(load("so101")),
+    "so101-arm1": lambda: wire_spec(load("so101"), namespace="arm1"),
+    "two-namespaced-so101s": lambda: merge(wire_spec(load("so101"), namespace="arm1"),
+                                           wire_spec(load("so101"), namespace="arm2")),
+    "both-arms": lambda: merge(wire_spec(load("rebot_b601_rs")), wire_spec(load("so101"))),
 }
 
 
@@ -3289,9 +3316,10 @@ def test_motion_keys_typed_into_editable_fields_move_nothing(view, pid):
     page.keyboard.up("w")
 
 
-def test_arm_profile_offers_no_base_motion(view):
-    assert [p.id for p in load_all() if p.is_arm] == ["rebot_b601_rs"]
-    srv, page = view(rebot_spec())
+@pytest.mark.parametrize("robot", ["rebot_b601_rs", "so101"])
+def test_arm_profile_offers_no_base_motion(view, robot):
+    assert [p.id for p in load_all() if p.is_arm] == ["rebot_b601_rs", "so101"]
+    srv, page = view(rebot_spec() if robot == "rebot_b601_rs" else wire_spec(load(robot)))
     assert page.evaluate("RC.motion()") is None
     assert not page.locator('[data-testid="motion"]').is_visible()
     assert page.locator('[data-testid^="hold-"]').count() == 0 and page.locator('[data-testid="stop"]').count() == 0

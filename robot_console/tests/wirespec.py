@@ -21,6 +21,9 @@ from robot_console.profiles import Profile
 JOINT_NAMES = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "gripper_joint1", "gripper_joint2"]
 #: The status_code every sample motor message carries: bits 0 (undervoltage) and 2 (overtemperature).
 SAMPLE_STATUS_CODE = 0b000101
+#: The SO-101's joints, the names its JointState sample carries (position and velocity only: no effort).
+SO101_JOINT_NAMES = ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_flex_joint", "wrist_flex_joint",
+                     "wrist_roll_joint", "gripper_joint"]
 
 
 def sensor_sample(topic: str, type_: str) -> dict:
@@ -123,7 +126,13 @@ def wire_spec(p: Profile, *, namespace: Optional[str] = None, include_optional: 
                 row["rate_hz"] = min(float(e.rate_hz), 5.0)
             if e.name in sensors:
                 s = sensors[e.name]
-                row.update(sample=sensor_sample(e.name, e.type), rate_hz=row.get("rate_hz") or 5.0)
+                sample = sensor_sample(e.name, e.type)
+                if p.id == "so101" and e.name == "/joint_states":
+                    prefix = p.namespace.joint_prefix.format(ns=namespace) if namespace else ""
+                    sample.update(name=[prefix + j for j in SO101_JOINT_NAMES],
+                                  position=[round(0.1 * (i + 1), 3) for i in range(6)],
+                                  velocity=[round(-0.01 * (i + 1), 3) for i in range(6)], effort=[])
+                row.update(sample=sample, rate_hz=row.get("rate_hz") or 5.0)
                 if s.event_only:              # an ordinary publisher of events: nothing until the test emits one
                     row["event"] = True
                 elif s.stale_after_s is None:

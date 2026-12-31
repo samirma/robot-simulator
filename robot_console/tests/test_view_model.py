@@ -27,6 +27,9 @@ COMMANDED = {
     "rosmaster_x3_plus": {**{("arm_pose", f"j{i}"): {f"arm_joint{i}"} for i in range(1, 6)},
                           ("arm_pose", "gripper"): {"grip_joint"}, ("gripper", "angle"): {"grip_joint"}},
     "myagv": {},
+    "so101": {**{("arm_trajectory", n): {f"{n}_joint"} for n in (
+        "shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")},
+              ("gripper", "position"): {"gripper_joint"}},
 }
 
 

@@ -43,6 +43,7 @@ The console owns the following profiles; these are the only accepted robot ids:
 | `ainex` | ROS 1 | Walking and head control |
 | `rosmaster_x3_plus` | ROS 1 | Base motion |
 | `rebot_b601_rs` | ROS 2 | Not supported (arm) |
+| `so101` | ROS 2 | Not supported (arm) |
 
 Each packaged profile is the console's normative typed interface and control catalog.
 It records its pinned authoritative sources, required interface evidence for identification,

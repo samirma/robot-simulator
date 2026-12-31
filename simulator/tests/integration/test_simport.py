@@ -170,6 +170,45 @@ def test_admission_duplicate_busy_and_release(sim):
         x.close()
 
 
+def test_a_second_arm_joins_the_worktop_at_a_chosen_place(sim):
+    """Spec §2.3 *Chosen place*: two arms on the island, each at its place exactly, moving
+    nothing; the refusals; and each one's removal leaves the other where it is."""
+    places = {ARM: [-0.52, 0.68, 0.0], "so101": [-0.52, -0.72, 0.0]}
+    a, b, c = client(), client(), client()
+    free = [n for n in c.call("scene")["free_bodies"]]
+    before = c.call("bodies", names=free)["bodies"]
+    a.call("spawn", robot=ARM, placement="worktop", ports=[9990], at=places[ARM])
+    a.call("commit")
+    with pytest.raises(protocol.RemoteError, match="already holds .*only at a chosen place"):
+        b.call("precheck", robot="so101", placement="worktop", ports=[9991])
+    for at, why in ((places[ARM], f"intersects {ARM}/"), ([5.0, 5.0, 0.0], "stand wholly on"),
+                    ([0.0, 0.0], "is \\[x, y, heading\\]")):
+        with pytest.raises(protocol.RemoteError, match=why):
+            b.call("spawn", robot="so101", placement="worktop", ports=[9991], at=at)
+    with pytest.raises(protocol.RemoteError, match="on the worktop only"):
+        b.call("spawn", robot="so101", placement="floor", ports=[9991], at=places["so101"])
+    with pytest.raises(protocol.RemoteError, match="only an arm"):
+        b.call("spawn", robot="myagv", placement="worktop", ports=[9991], at=places["so101"])
+    assert set(robots(c)) == {ARM}
+    r = b.call("spawn", robot="so101", placement="worktop", ports=[9991], at=places["so101"])
+    b.call("commit")
+    assert not r["staged"] and not r["cleared"]
+    rows = robots(c)
+    for rid, at in places.items():
+        assert np.allclose([*rows[rid]["xyz"][:2], rows[rid]["yaw"]], at, atol=1e-9), rid
+    after = c.call("bodies", names=free)["bodies"]
+    moved = {n: float(np.linalg.norm(np.subtract(after[n]["pos"], before[n]["pos"])))
+             for n in free}
+    assert max(moved.values()) < 1e-3, moved
+    a.call("remove")
+    assert wait(lambda: set(robots(c)) == {"so101"})
+    assert robots(c)["so101"]["xyz"] == rows["so101"]["xyz"]
+    b.call("remove")
+    assert wait(lambda: robots(c) == {})
+    for x in (a, b, c):
+        x.close()
+
+
 def test_unknown_robot_is_refused_with_the_list(sim):
     c = client()
     with pytest.raises(protocol.RemoteError, match="(?s)unknown robot id .foo.*myagv"):

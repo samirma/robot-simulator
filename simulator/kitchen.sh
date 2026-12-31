@@ -13,8 +13,10 @@
 #                            robocasa:    robocasa:<layout>-<style> (1-60 each), test:1
 #                                                                           (default robocasa:1-1)
 #                          test:1 is a flat floor with one worktop, identical on both.
-#   --objects <set>        the objects of one RoboCasa task on the worktop instead of the six
-#                          (robocasa only): mustard-scale, marshmallow-box.
+#   --objects <set>        the objects of one task on the worktop instead of the six:
+#                          mustard-scale, marshmallow-box (robocasa only); coffee,
+#                          charge-phone (molmospaces only; for two arms on a table of at
+#                          least 1.40 x 0.84 m, as procthor:3668's, placed with spawn.sh --at)
 #   --mujoco               open a MuJoCo window in the simulation process; closing it ends
 #                          the simulation and every spawned robot. Headless otherwise.
 #   --sim-port 9080        the simulation's local control port; refused when taken.

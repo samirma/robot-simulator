@@ -91,8 +91,8 @@ camera and lidar devices, controller firmware.
 specification's, `high_level_spec.md` §1):
 
 * `authority`: `manufacturer` (the vendor's own launch and documentation start the camera:
-  ROSMASTER X3 PLUS, its arm camera) or `approved_community` (myAGV: usb_cam; reBot
-  B601-RS: the RealSense D405 of Seeed's grasping guide), while the rest of the record is
+  ROSMASTER X3 PLUS, its arm camera) or `approved_community` (myAGV and SO-101: usb_cam;
+  reBot B601-RS: the RealSense D405 of Seeed's grasping guide), while the rest of the record is
   `interface_authority`;
 * `commands`: run beside `boot.commands`, which never holds them;
 * `files`: `{source, path, role?}` rows of every file the camera boot is established from
@@ -269,7 +269,9 @@ groups are in no pinned source: the file of estimated groups and the playable ex
   calibration; the simulator then renders with the model camera's `fovy` and publishes
   the recorded CameraInfo content). Optional: `hfov_basis`/`hfov_note` (how `hfov_deg`
   was established), `range_m` with `range_basis` (a depth stream's working range, m),
-  `notes` in `intrinsics` and `mount`.
+  `notes` in `intrinsics` and `mount`, and `axes` in a camera's `mount`: `optical` (z forward,
+  x right, y down) or `link` (x forward, z up), the axes `rpy` turns; without it, `optical`
+  where the `frame_id` says so and `link` elsewhere.
 * `lidars[]`: `{id, topic, frame_id, model, angle_min, angle_max, samples, range_min,
   range_max, scan_rate, mount{...}, basis, source}` (angles in rad). Optional:
   `invalid_range` (`inf` or `0`, what `ranges` holds where there is no return) and

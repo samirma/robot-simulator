@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -86,6 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("robot", metavar="<id>", help="robot id (listed below)")
     ap.add_argument("--placement", choices=("worktop", "floor"), default="worktop",
                     help="stand the robot on the worktop (default) or on the floor")
+    ap.add_argument("--at", nargs=3, type=float, metavar=("X", "Y", "DEG"), default=None,
+                    help="an arm's place on the worktop: its base's world x and y (m) and its\n"
+                         "heading (degrees, 0 along +x), taken exactly; the only way for an arm\n"
+                         "to join another on the worktop")
     ap.add_argument("--sim-port", type=int, default=protocol.DEFAULT_SIM_PORT,
                     help="the simulation's control port (default %(default)s)")
     ap.add_argument("--port", type=int, default=9090,
@@ -260,6 +265,9 @@ def required_nodes(robot: registry.Robot) -> list:
 class Spawn:
     def __init__(self, args):
         self.args = args
+        at = getattr(args, "at", None)
+        #: the chosen place as the control port takes it: [x, y, heading in rad], or None
+        self.at = [at[0], at[1], math.radians(at[2])] if at else None
         self.robot = None
         self.client: protocol.Client | None = None
         self.wire: Wire | None = None
@@ -285,6 +293,12 @@ class Spawn:
             raise Refusal(f"{a.robot}: required files are missing "
                           f"({', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''}); "
                           "run simulator/<engine>/run.sh setup")
+        if self.at is not None:
+            if a.placement != "worktop":
+                raise Refusal("--at is a place on the worktop; it does not go with "
+                              f"--placement {a.placement}")
+            if self.robot.kind != "arm":
+                raise Refusal(f"--at places an arm; {a.robot} is a {self.robot.kind}")
         if not 1 <= a.port <= 65535:
             raise Refusal(f"port {a.port} is out of range")
         w = self.wire = Wire(self.robot, a.port, f"rsim-{a.sim_port}-{a.robot}-main")
@@ -306,10 +320,13 @@ class Spawn:
         try:
             self.hello = self.client.call("hello")
             self.client.call("precheck", robot=self.robot.id, placement=self.args.placement,
-                             ports=[self.wire.port])
+                             ports=[self.wire.port], **self._place())
         except (TimeoutError, OSError) as exc:   # OSError: ConnectionError included
             raise Refusal(f"no simulation is answering on --sim-port {p} ({exc}); "
                           "start one with simulator/kitchen.sh start")
+
+    def _place(self) -> dict:
+        return {} if self.at is None else {"at": self.at}
 
     def _event(self, header, payload):
         if header.get("event") == "shutdown":
@@ -341,7 +358,7 @@ class Spawn:
             raise Refusal(f"port {w.port} is already in use")
         try:
             res = self.client.call("spawn", robot=self.robot.id, placement=self.args.placement,
-                                   ports=[w.port], timeout=600)
+                                   ports=[w.port], timeout=600, **self._place())
         except protocol.RemoteError as exc:
             raise Refusal(str(exc))
         self.spawned = res

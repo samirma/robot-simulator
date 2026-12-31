@@ -357,8 +357,9 @@ def test_launcher_header_describes_automatic_enable():
     assert "Enter enable commands" not in text and "re-enable" in text
 
 
-def test_automatically_identified_arm_is_refused(fake):
-    srv = fake(wire_spec(load("rebot_b601_rs")))
+@pytest.mark.parametrize("pid", ["rebot_b601_rs", "so101"])
+def test_automatically_identified_arm_is_refused(fake, pid):
+    srv = fake(wire_spec(load(pid)))
     code, app = run_app(srv.url, [(2, [down(pg.K_ESCAPE)])])
     assert code == 2
     assert any("myagv, ainex, rosmaster_x3_plus" in line for line in app.lines)
@@ -458,6 +459,7 @@ def test_every_start_stops_once_without_resumed_motion(fake):
     (["--robot", "turtlebot"], "unknown robot id"),
     (["--robot", "so100"], "unknown robot id"),
     (["--robot", "rebot_b601_rs"], "is an arm"),
+    (["--robot", "so101"], "is an arm"),
     (["--robot", "myagv", "--namespace", "robot1"], "no namespace override"),
 ])
 def test_refusals(args, word):

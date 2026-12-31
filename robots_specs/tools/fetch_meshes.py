@@ -51,6 +51,8 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "robo
 
 #: Pinned sources. Revisions are those of the robot files robots_specs/<id>.md (a test checks).
 GIT = {
+    "SO-ARM100": ("https://github.com/TheRobotStudio/SO-ARM100",
+                  "aec17bbc256d1a7342d53aaa4950595d4c30b40d"),
     "reBotArmController_ROS2": ("https://github.com/Seeed-Projects/reBotArmController_ROS2",
                                 "7506dc0fc5c2a7787dcb974d89d13f9f49d16d61"),
     "myagv_ros": ("https://github.com/elephantrobotics/myagv_ros",
@@ -68,6 +70,7 @@ DRIVE = {
 }
 #: (robot id, local prefix under robots_specs/, source key, upstream prefix)
 SOURCES = [
+    ("so101", "so101/assets/", "SO-ARM100", "Simulation/SO101/assets/"),
     # package://rebotarm_bringup/description/... of the boot's URDF; these RS meshes are
     # byte-identical (git blob ids) to Seeed-Projects/reBot-DevArm Rebot_Arm_description/RS/meshes
     ("rebot_b601_rs", "rebot_b601_rs/description/", "reBotArmController_ROS2",

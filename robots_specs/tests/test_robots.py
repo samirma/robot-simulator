@@ -34,6 +34,7 @@ ROBOTS = spec_registry.robots()
 REQUIRED_MOTIONS = {
     "myagv": {"drive"},
     "rebot_b601_rs": {"arm", "gripper"},
+    "so101": {"arm", "gripper"},
     "ainex": {"head", "walk", "action_group"},
     "rosmaster_x3_plus": {"drive", "arm", "gripper"},
 }
@@ -55,7 +56,8 @@ def load(robot) -> dict:
 
 
 def test_registry_lists_the_robots():
-    assert {r.id for r in ROBOTS} == {"myagv", "rebot_b601_rs", "ainex", "rosmaster_x3_plus"}
+    assert {r.id for r in ROBOTS} == {"myagv", "rebot_b601_rs", "so101", "ainex",
+                                     "rosmaster_x3_plus"}
 
 
 def test_every_robot_file_is_a_robot_named_by_its_id():
@@ -658,7 +660,7 @@ def _check_camera_mounts(mujoco, model, doc) -> None:
         local = parent.T @ (data.cam_xpos[cam] - data.xpos[body])
         err = float(np.linalg.norm(local - np.asarray(mount["xyz"], float)))
         assert err <= 1e-4, f"camera {c['frame_id']} is {err * 1000:.2f} mm from its recorded mount"
-        axes = CAMERA_AXES["optical" if "optical" in c["frame_id"] else "link"]
+        axes = CAMERA_AXES[mount.get("axes", "optical" if "optical" in c["frame_id"] else "link")]
         rot = parent.T @ data.cam_xmat[cam].reshape(3, 3) @ axes.T
         cos = (np.trace(_rpy_matrix(*mount["rpy"]).T @ rot) - 1) / 2
         ang = math.acos(max(-1.0, min(1.0, cos)))
@@ -720,8 +722,10 @@ def test_model_keeps_the_urdf_effort_limits(robot):
     if not limited:
         return
     model = mujoco.MjModel.from_xml_path(str(SPECS / robot.id / doc["model"]["mjcf"]))
+    joints = {model.joint(i).name for i in range(model.njnt)}
     for name, lim in limited.items():
-        jid = model.joint(name).id
+        # the SO-101's official URDF names its joints without the boot's `_joint`
+        jid = model.joint(name if name in joints else f"{name}_joint").id
         effort = float(lim.get("effort"))
         assert model.jnt_actfrclimited[jid], f"{name}: no actuatorfrcrange (URDF effort {effort})"
         assert np.allclose(model.jnt_actfrcrange[jid], [-effort, effort]), \
@@ -793,7 +797,7 @@ def test_model_settles_on_a_floor(robot):
 
 
 #: Robots whose recorded boot (incl. an approved camera boot) serves a required camera.
-REQUIRED_CAMERA = {"myagv", "ainex", "rosmaster_x3_plus", "rebot_b601_rs"}
+REQUIRED_CAMERA = {"myagv", "ainex", "rosmaster_x3_plus", "rebot_b601_rs", "so101"}
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
@@ -925,6 +929,11 @@ COMMAND_INPUTS = {
         "/rebotarm/gripper/set", "/rebotarm/gripper/open", "/rebotarm/gripper/close",
         "/rebotarm/gripper/cmd/mit", "/rebotarm/gripper/cmd/pos_vel",
         *(f"/rebotarm/joints/joint{i}/cmd/{k}" for i in range(1, 7) for k in ("mit", "pos_vel"))},
+    "so101": {"/joint_trajectory_controller/joint_trajectory",
+              "/joint_trajectory_controller/follow_joint_trajectory",
+              "/joint_trajectory_controller/speed_scaling_input", "/gripper_controller/gripper_cmd",
+              "/controller_manager/switch_controller",
+              "/controller_manager/set_hardware_component_state"},
     "rosmaster_x3_plus": {"/cmd_vel", "/TargetAngle", "/driver_node/set_parameters", "/joy/set_feedback",
                           "/start_scan", "/stop_scan", "/camera/set_fan_work_mode"},
 }
@@ -1259,7 +1268,8 @@ def _stage(src: Path, dst: Path) -> None:
 #: Generators that print the model instead of writing model.xml.
 TO_STDOUT = {"myagv"}
 #: Third-party modules a generator needs beyond the standard library.
-GENERATOR_NEEDS = {"rosmaster_x3_plus": ("mujoco",), "ainex": ("yaml",)}
+GENERATOR_NEEDS = {"rosmaster_x3_plus": ("mujoco",), "ainex": ("yaml",),
+                   "so101": ("numpy", "scipy")}
 
 
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
@@ -1284,13 +1294,14 @@ def test_derived_model_is_reproducible(robot, tmp_path):
 @pytest.mark.parametrize("robot", ROBOTS, ids=lambda r: r.id)
 def test_one_camera_boot_concept(robot):
     """Every camera boot is the `camera_boot` map, with its rows marked: myAGV (usb_cam,
-    approved community), reBot B601-RS (the D405, approved community), ROSMASTER X3 PLUS
+    approved community), reBot B601-RS (the D405, approved community), SO-101 (usb_cam,
+    approved community), ROSMASTER X3 PLUS
     (the arm camera, manufacturer); no record keeps camera_boot_authority or the camera
     launch in its boot."""
     doc = load(robot)
     assert "camera_boot_authority" not in doc
     want = {"myagv": "approved_community", "rebot_b601_rs": "approved_community",
-            "rosmaster_x3_plus": "manufacturer"}
+            "so101": "approved_community", "rosmaster_x3_plus": "manufacturer"}
     if robot.id not in want:
         assert "camera_boot" not in doc
         return

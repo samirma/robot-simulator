@@ -197,6 +197,68 @@ def test_occupied_worktop_is_refused():
     assert list(w.robots) == [ARM]
 
 
+#: a dining-table top, and two arms' places on it: x, y (m), heading (rad)
+DINING = ('<body name="dining"><geom type="box" size="0.88 0.49 0.39" pos="0 0 0.39"/></body>')
+PLACES = {"rebot_b601_rs": (-0.24, -0.21, math.radians(33.0)), "so101": (0.35, 0.01, math.pi / 2)}
+
+
+def place_at(w, s, rid, at):
+    return placement.place_at(w, s, load(rid), at, rid + "/")
+
+
+@pytest.mark.parametrize("order", [list(PLACES), list(reversed(PLACES))], ids="-then-".join)
+def test_two_arms_stand_at_their_chosen_places_on_one_worktop(order):
+    """Spec §2.3 *Chosen place*: each arm's base is exactly where and facing as asked, and
+    the second one's arrival moves neither the first arm nor a loose object."""
+    book = ('<body name="book" pos="0.1 0.3 0.80"><freejoint/>'
+            '<geom type="box" size="0.05 0.04 0.02" mass="0.2"/></body>')
+    w, s = make_world(scene_xml(DINING + book))
+    for _ in range(300):
+        mujoco.mj_step(w.model, w.data)
+    before = {}
+    for k, rid in enumerate(order):
+        pl = place_at(w, s, rid, PLACES[rid])
+        assert np.allclose([*pl.xyz[:2], pl.yaw], PLACES[rid], atol=1e-12)
+        assert pl.staging is None and not pl.at_scene_objects
+        if k:
+            before = {n: w.data.body(n).xpos.copy() for n in
+                      ["book"] + [w.model.body(b).name for b in w.robot_body_ids(first)]}
+        first = add(w, rid, pl)
+    assert set(w.robots) == set(PLACES) and len(before) > 5
+    for name, pos in before.items():
+        assert np.allclose(w.data.body(name).xpos, pos, atol=1e-9), name
+
+
+def test_a_chosen_place_that_does_not_fit_is_refused_and_says_why():
+    box = ('<body name="crate" pos="-0.5 0.2 0.84"><freejoint/>'
+           '<geom name="crate" type="box" size="0.06 0.06 0.06" mass="0.2"/></body>')
+    w, s = make_world(scene_xml(DINING + box))
+    first = "rebot_b601_rs"
+    add(w, first, place_at(w, s, first, PLACES[first]))
+    x, y, yaw = PLACES[first]
+    for at, why in [((x + 0.03, y, yaw), f"intersects {first}/"),   # through the other's base
+                    ((0.86, 0.0, 0.0), "not stand wholly on"),      # over the table's edge
+                    ((3.0, 3.0, 0.0), "not stand wholly on"),       # off the table
+                    ((-0.5, 0.2, 0.0), "intersects crate")]:
+        with pytest.raises(placement.Refused, match=why):
+            place_at(w, s, "so101", at)
+    with pytest.raises(placement.Refused, match="only an arm"):
+        place_at(w, s, "myagv", (0.4, 0.0, 0.0))
+    assert set(w.robots) == {first}
+
+
+def test_a_chosen_place_waits_until_moved_worktop_objects_are_back():
+    """An arm the worktop objects moved to gives them back when it leaves: no arm is placed
+    where they return to, or would stand in their way."""
+    w, s = make_world(scene_xml(DINING))
+    inst = add(w, ARM, place_at(w, s, ARM, PLACES[ARM]))
+    inst.staging = object()
+    with pytest.raises(placement.Refused, match=f"moved around {ARM}"):
+        place_at(w, s, "so101", PLACES["so101"])
+    inst.staging = None
+    place_at(w, s, "so101", PLACES["so101"])
+
+
 def test_worktop_with_no_clear_spot_is_refused():
     # a robot that brings no staging needs a spot already clear
     w, s = make_world(scene_xml(WORKTOP + BOXES))

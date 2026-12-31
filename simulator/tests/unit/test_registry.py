@@ -10,7 +10,8 @@ def test_every_robot_file_is_a_registry_entry():
     table = re.findall(r"^\| `([^`]+)` \|", registry.SPEC.read_text(), re.M)
     files = {p.stem for p in registry.SPECS.glob("*.md")} - {"high_level_spec", "SCHEMA"}
     assert set(registry.ids()) == set(table) == files
-    assert set(registry.ids()) == {"myagv", "rebot_b601_rs", "ainex", "rosmaster_x3_plus"}
+    assert set(registry.ids()) == {"myagv", "rebot_b601_rs", "so101", "ainex",
+                                   "rosmaster_x3_plus"}
     for r in registry.robots():
         assert r.name in registry.SPEC.read_text(), r.id
 
@@ -22,6 +23,7 @@ def test_kinds_files_and_dialects():
         assert r.urdf and r.urdf.startswith(r.folder)
         assert r.ros_file in (f"{r.folder}ros.yml", f"{r.folder}ros2.yml")
     assert registry.get("rebot_b601_rs").dialect == "ros2"
+    assert registry.get("so101").dialect == "ros2"
     assert registry.get("myagv").dialect == "ros1"
     r = registry.get("rebot_b601_rs")
     assert r.mjcf is None and r.model_path() == r.folder_path / "model.xml"

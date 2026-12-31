@@ -17,7 +17,8 @@
 #   --scene <source>:<id>   ithor:<n> (an iTHOR floor plan), procthor:<n> (a ProcTHOR-10k
 #                           house) or test:1 (flat floor and one worktop); default ithor:1.
 #                           Scenes install on demand.
-#   --objects <set>         robocasa only; refused here
+#   --objects <set>         coffee or charge-phone: a task for two arms in place of the six
+#                           worktop objects (../high_level_spec.md, Table sets)
 #   --sim-port <p>          the simulation's local control port (default 9080); refused
 #                           when taken. spawn.sh adds robots through it.
 #   --mujoco                open a MuJoCo window in the simulation process; closing it

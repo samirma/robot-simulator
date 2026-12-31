@@ -20,7 +20,7 @@ import yaml
 from robot_console import dialect as d
 
 #: Every accepted robot id, in display order (console spec §1.1).
-SUPPORTED_IDS: Tuple[str, ...] = ("myagv", "ainex", "rosmaster_x3_plus", "rebot_b601_rs")
+SUPPORTED_IDS: Tuple[str, ...] = ("myagv", "ainex", "rosmaster_x3_plus", "rebot_b601_rs", "so101")
 
 
 class ProfileError(ValueError):

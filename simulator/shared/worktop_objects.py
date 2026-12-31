@@ -41,6 +41,10 @@ RoboCasa's own tasks, out of RoboCasa's Lightwheel models that `run.sh setup` in
 `set_objects` puts the set in place of the six in the tables of this module (`OBJECTS`,
 `BODIES`, `REF_POSES`, `OBJECT_POSES`, `INSIDE`, `MODELS`, `CLEAR_RADIUS`), so everything that stages,
 places or reports the six does the same with the set. Without it nothing here changes.
+
+**Table sets** (`table_sets.SETS`, `--objects <set>` too): the simulator's own models at
+places relative to the table; `TABLE` names the set while one is staged, and its frame is a
+corner of the set's area on the worktop (`table_frame`), not an arm's base.
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ import mujoco
 import numpy as np
 
 import mjutil
+import plug_latch
+import table_sets
 
 SIM = Path(__file__).resolve().parents[1]
 
@@ -183,6 +189,11 @@ TASK_SETS = {
     },
 }
 
+#: the table set staged (`table_sets.SETS`), or None: the objects stand relative to an arm
+TABLE: str | None = None
+#: the staged objects fixed to the table, without a free joint (a table set's)
+FIXED: tuple = ()
+
 _engine: str | None = None
 #: the tables of the six objects, while a task set stands in their place (`set_objects`)
 _six: dict | None = None
@@ -200,16 +211,40 @@ def set_engine(name: str) -> None:
     _engine = name
 
 
+def set_names() -> list[str]:
+    """Every set `--objects` takes."""
+    return [*TASK_SETS, *table_sets.SETS]
+
+
+def set_engines(name: str) -> list[str]:
+    """The engines that have the set `name`."""
+    return list(TASK_SETS[name]["models"]) if name in TASK_SETS else [table_sets.SETS[name]["engine"]]
+
+
 def set_objects(name: str | None) -> None:
-    """Stage the task set `name` (`TASK_SETS`) in place of the six objects; None: the six."""
-    global _six, OBJECTS, BODIES, REF_POSES, OBJECT_POSES, INSIDE, MODELS, CLEAR_RADIUS
-    if name is not None and name not in TASK_SETS:
-        raise ValueError(f"unknown object set {name!r} (one of: {', '.join(TASK_SETS)})")
+    """Stage the set `name` (`TASK_SETS`, `table_sets.SETS`) in place of the six objects;
+    None: the six."""
+    global _six, OBJECTS, BODIES, REF_POSES, OBJECT_POSES, INSIDE, MODELS, CLEAR_RADIUS, TABLE, FIXED
+    if name is not None and name not in set_names():
+        raise ValueError(f"unknown object set {name!r} (one of: {', '.join(set_names())})")
     if _six is None:
         _six = {k: globals()[k] for k in ("OBJECTS", "BODIES", "REF_POSES", "OBJECT_POSES",
-                                          "INSIDE", "MODELS", "CLEAR_RADIUS")}
+                                          "INSIDE", "MODELS", "CLEAR_RADIUS", "TABLE", "FIXED")}
+    globals().update(_six)
     if name is None:
-        globals().update(_six)
+        return
+    if name in table_sets.SETS:
+        table = table_sets.SETS[name]
+        places = {n: place for n, (_, place) in table["objects"].items()}
+        TABLE, FIXED = name, tuple(table["fixed"])
+        OBJECTS = tuple(places)
+        BODIES = {n: f"task_{n}" for n in OBJECTS}
+        REF_POSES = {n: (u, v, yaw) for n, (u, v, _, yaw) in places.items()}
+        OBJECT_POSES = {n: (u, v, h + (0.0 if n in FIXED else LIFT) - FRAME_ABOVE_SURFACE)
+                        for n, (u, v, h, _) in places.items()}
+        INSIDE = {}
+        MODELS = {table["engine"]: {n: {"build": build}
+                                    for n, (build, _) in table["objects"].items()}}
         return
     task = TASK_SETS[name]
     OBJECTS = tuple(task["poses"])
@@ -248,7 +283,8 @@ def model_path(obj: str, name: str | None = None) -> Path:
 
 def missing_assets(name: str | None = None) -> list[str]:
     name = name or engine()
-    return [MODELS[name][o]["path"] for o in OBJECTS if not model_path(o, name).is_file()]
+    return [MODELS[name][o]["path"] for o in OBJECTS
+            if "path" in MODELS[name][o] and not model_path(o, name).is_file()]
 
 
 def _quat_mul(a, b) -> list[float]:
@@ -275,6 +311,19 @@ def frame_of(xy, surface_z: float, yaw: float):
     """The objects' frame for a robot whose base stands at `xy` on a top face at
     `surface_z`, facing `yaw`: (position, yaw)."""
     return [float(xy[0]), float(xy[1]), float(surface_z) + FRAME_ABOVE_SURFACE], float(yaw)
+
+
+def table_frame(worktop):
+    """The frame of a table set on this worktop: the corner of its `table_sets.AREA`, centred
+    on the top face with u along the longer side; or None where the top face is too small."""
+    x0, y0, x1, y1 = worktop.describe()["bounds"]
+    along_y = y1 - y0 > x1 - x0
+    size = (y1 - y0, x1 - x0) if along_y else (x1 - x0, y1 - y0)
+    if any(have < need for have, need in zip(size, table_sets.AREA)):
+        return None
+    yaw = math.pi / 2 if along_y else 0.0
+    half = mjutil.yaw_matrix(yaw)[:2, :2] @ (np.array(table_sets.AREA) / 2)
+    return frame_of(np.array([(x0 + x1) / 2, (y0 + y1) / 2]) - half, worktop.z, yaw)
 
 
 def poses(frame_pos, yaw: float) -> dict:
@@ -417,6 +466,10 @@ def _source(name: str):
     key = (eng, name)
     if key not in _sources:
         model = MODELS[eng][name]
+        if "build" in model:                # a table set's: its origin is its foot
+            _sources[key] = (mujoco.MjSpec.from_string(model["build"]()), name,
+                             [1.0, 0.0, 0.0, 0.0], 0.0)
+            return _sources[key]
         if not model_path_from(model, eng).is_file():
             raise AssetsMissing(f"the worktop {name}'s model is missing "
                                 f"({model_path_from(model, eng)}); run "
@@ -453,12 +506,13 @@ def _bottom(spec, root: str, quat) -> float:
 # ---------------------------------------------------------------- clearing
 
 
-def plan_clear(model, data, frame_pos, yaw: float, keep=()) -> list[str]:
+def plan_clear(model, data, frame_pos, yaw: float, keep=(), bounds=None) -> list[str]:
     """REF `_clear_workspace` (591-651), read off the world as it is now: the names of the
     loose scene bodies (a free joint, not staged, not part of a robot -- `keep` lists the
     robots' body ids) any of whose body origins lies within `CLEAR_RADIUS` of the base,
-    horizontally, in the band `CLEAR_Z_BAND` about it. A body inside a cleared one goes
-    with it and is not listed."""
+    horizontally, in the band `CLEAR_Z_BAND` about it. With `bounds` (x0, y0, x1, y1; a
+    table set's worktop) those on or above that rectangle instead. A body inside a cleared
+    one goes with it and is not listed."""
     inverse = np.linalg.inv(base_frame(frame_pos, yaw))
     keep = set(keep)
     moved: list[str] = []
@@ -466,6 +520,9 @@ def plan_clear(model, data, frame_pos, yaw: float, keep=()) -> list[str]:
 
     def inside(point) -> bool:
         local = inverse @ np.array([*point, 1.0])
+        if bounds is not None:
+            return (bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]
+                    and -0.03 < local[2] < CLEAR_Z_BAND[1])
         if not CLEAR_Z_BAND[0] < local[2] < CLEAR_Z_BAND[1]:
             return False
         return float(np.hypot(local[0], local[1])) <= CLEAR_RADIUS
@@ -599,9 +656,12 @@ class Staging:
         for name, (pos, quat) in self.poses().items():
             src, root, mquat, bottom = _source(name)
             body = spec.worldbody.add_body(name=BODIES[name], pos=pos, quat=quat)
-            body.add_freejoint(name=f"{BODIES[name]}_joint")
+            if name not in FIXED:
+                body.add_freejoint(name=f"{BODIES[name]}_joint")
             frame = body.add_frame(pos=[0.0, 0.0, -bottom], quat=list(mquat))
             frame.attach_body(src.copy().body(root), f"{BODIES[name]}/", "")
+        if TABLE and table_sets.SETS[TABLE].get("latch"):
+            plug_latch.add_weld(spec)
 
     def remove_objects(self, spec) -> None:
         """Take the six objects (and their assets) out of the spec, found by name so it

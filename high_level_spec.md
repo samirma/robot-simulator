@@ -4,7 +4,7 @@
 
 Operate real robots and their simulated counterparts with the same tools. The workspace
 simulates the robots recorded in `robots_specs/high_level_spec.md` (§2) — a mobile base,
-a mobile manipulator, a humanoid and an arm — inside realistic household scenes, and presents
+a mobile manipulator, a humanoid and two arms — inside realistic household scenes, and presents
 each simulated robot through **the same network interface the real hardware presents**. A
 client written against a robot's real hardware, such as the robot console, therefore works
 against the simulated robot unchanged.
@@ -81,7 +81,12 @@ ROS graph, so the simulator offers no namespacing. The console supports namespac
 only where the robot's hardware interface documents it.
 
 A robot's **vendor interface** is every node, topic, service, action and parameter its
-authoritative sources define, with its camera boot where it declares one. The myAGV's
+authoritative sources define, with its camera boot where it declares one. For the SO-101,
+whose manufacturer defines no ROS interface, the approved interface is the pinned
+`ros2_so_arm` real-hardware bringup with the pinned `usb_cam` boot of its wrist camera,
+recorded in `robots_specs/so101/ros2.yml` for the simulator and independently in the
+console's `so101` profile; it is an approved community interface, not manufacturer-provided.
+The myAGV's
 approved camera boot is the pinned `usb_cam` boot recorded in `robots_specs/myagv/ros.yml`
 for the simulator and independently in the console's `myagv` profile; it is an approved
 community interface, not manufacturer-provided.
@@ -180,6 +185,7 @@ default scene. Every robot has a case on each engine; a mobile robot (every `kin
   * a wheeled base drives forward, back, sideways and turns, confirmed by its odometry;
   * the ROSMASTER X3 PLUS also moves its arm and its gripper;
   * the reBot Arm B601-RS moves its arm and its gripper;
+  * the SO-101 moves its arm and its gripper;
   * the AiNex turns its head, walks and stops, and plays an action group;
 * for the console profile whose id names this robot, if any, a passing
   `python -m robot_console.fleet --expect <id>` over the case's wire:

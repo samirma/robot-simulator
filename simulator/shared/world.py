@@ -33,6 +33,7 @@ import mujoco
 import numpy as np
 
 import mjutil
+import plug_latch
 from robot_model import RobotModel
 
 STEP_BATCH = 3          # physics steps per call between serving other threads
@@ -156,6 +157,8 @@ class World:
         self.robots: dict[str, Instance] = {}
         #: the six worktop objects, part of the scene itself once staged (`stage_scene`)
         self.scene_staging = None
+        #: the snap fit of a table set's plug and port (`plug_latch.py`), where it has one
+        self.latch = None
         self.scene_nbody = self.model.nbody
         self.scene_ngeom = self.model.ngeom
         #: the bare scene's extent: what the renderers size directional-light shadows by.
@@ -260,6 +263,8 @@ class World:
             self.scene_staging = staging
             self.scene_nbody = model.nbody
             self.scene_ngeom = model.ngeom
+            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_EQUALITY, plug_latch.WELD) >= 0:
+                self.latch = plug_latch.PlugLatch(model)
             self._swap(model, data)
 
     ROBOT_BITS = [1 << k for k in range(1, 16)]
@@ -360,6 +365,8 @@ class World:
                 del self._unpowered[name]
             else:
                 self._unpower(model, a, name)
+        if self.latch is not None:
+            self.latch.restore(model, data)
         self.model, self.data = model, data
         self.version += 1
 
@@ -531,6 +538,8 @@ class World:
                     n = int(min(STEP_BATCH, max(1, math.ceil((target - d.time)
                                                                 / self.model.opt.timestep))))
                     mujoco.mj_step(self.model, d, nstep=n)
+                    if self.latch is not None:
+                        self.latch.step(self.model, d)
                     why = _broken(self.model, d)
                 if why:
                     self.log(f"error: {why}")

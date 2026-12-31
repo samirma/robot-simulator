@@ -1455,12 +1455,114 @@ def ainex_motions(ctx: Ctx) -> List[dict]:
     return out
 
 
+def so101_motions(ctx: Ctx) -> List[dict]:
+    """The recorded JointTrajectory example (the five arm joints) and ParallelGripperCommand
+    example on the vendor wire, judged by /joint_states and the action result against the
+    recorded tolerances."""
+    w = ctx.wire
+    arm = motion_row("so101", "arm")
+    grip = motion_row("so101", "gripper")
+    t_arm = tolerance("so101", "arm joint final position")
+    t_grip = tolerance("so101", "gripper final position")
+    names = arm["command"]["example"]["joint_names"]
+    target = arm["command"]["example"]["points"][0]["positions"]
+    rb = Rosbridge(w["url"])
+    out = []
+    try:
+        js = Latest(rb, "/joint_states")
+        js.wait(20)
+
+        def fb() -> Dict[str, float]:
+            m = js.next()
+            return dict(zip(m["name"], m["position"]))
+
+        def fbv() -> Dict[str, float]:
+            m = js.msg
+            return dict(zip(m["name"], m.get("velocity") or [0.0] * len(m["name"])))
+
+        rb.advertise(arm["command"]["name"], arm["command"]["type"])
+        time.sleep(1.0)
+
+        def do_arm():
+            ex = arm["command"]["example"]
+            msg = {"header": {"stamp": {"sec": 0, "nanosec": 0}, "frame_id": ""},
+                   "joint_names": names,
+                   "points": [{"positions": target, "velocities": [], "accelerations": [],
+                               "effort": [], "time_from_start": ex["points"][0]["time_from_start"]}]}
+            before = fb()
+            rb.publish(arm["command"]["name"], msg)
+            lim = t_arm["tolerance"]["absolute"]
+            res = wait_settled(fb, names, dict(zip(names, target)), lambda k: lim, SETTLE_S, still=STILL_RAD)
+            vel = fbv()
+            problems = []
+            for k in names:
+                if res["error"][k] > lim:
+                    problems.append(f"{k}: {res['positions'][k]:.4f} vs {dict(zip(names, target))[k]} (> {lim})")
+            vmax = max(abs(vel.get(k, 0.0)) for k in names)
+            if vmax >= REST_SPEED_RADPS:
+                problems.append(f"not at rest: |velocity| {vmax:.4f} rad/s")
+            if not res["settled"]:
+                problems.append("did not settle at the goal")
+            sim = ctx.joints()
+            return {"wire": w["url"], "command": {"topic": arm["command"]["name"],
+                                                  "type": arm["command"]["type"], "message": msg},
+                    "feedback": "/joint_states (joint_state_broadcaster: measured positions/velocities)",
+                    "commanded": dict(zip(names, target)),
+                    "before": rounded({k: before[k] for k in names}),
+                    "measured": rounded({k: res["positions"][k] for k in names}),
+                    "error": rounded(res["error"]),
+                    "velocity_after": rounded({k: vel.get(k) for k in names}),
+                    "sim_readings_crosscheck": rounded({k: sim[k] for k in names}),
+                    "bound": {"figure": t_arm["figure"], "tolerance": t_arm["tolerance"],
+                              "rule": "every joint within the absolute tolerance of the goal; at rest = "
+                                      f"|velocity| < {REST_SPEED_RADPS} rad/s (end_state: stopped_velocity_tolerance)"},
+                    "settle_time_s": res["t_s"], "problems": problems}
+
+        def do_grip():
+            ex = grip["command"]["example"]
+            before = fb()["gripper_joint"]
+            want = float(ex["command"]["position"][0])
+            if abs(before - want) < 0.2:   # already there: close instead, so the jaw moves
+                want = 0.0
+            goal = {"command": {"name": ex["command"]["name"], "position": [want],
+                                "velocity": [], "effort": []}}
+            res = rb.action(grip["command"]["name"], grip["command"]["type"], goal, timeout=30)
+            lim = t_grip["tolerance"]["absolute"]
+            st = wait_settled(fb, ["gripper_joint"], {"gripper_joint": want}, lambda k: lim, SETTLE_S, still=STILL_RAD)
+            vel = fbv().get("gripper_joint", 0.0)
+            values = res.get("values") or {}
+            problems = action_problems(res, "gripper")
+            if st["error"]["gripper_joint"] > lim:
+                problems.append(f"gripper_joint {st['positions']['gripper_joint']:.4f} vs {want} (> {lim})")
+            if abs(vel) >= REST_SPEED_RADPS:
+                problems.append(f"gripper not at rest ({vel:.4f} rad/s)")
+            return {"wire": w["url"], "command": {"action": grip["command"]["name"],
+                                                  "type": grip["command"]["type"], "goal": goal},
+                    "feedback": "action result + /joint_states gripper_joint",
+                    "commanded": {"gripper_joint": want}, "before": {"gripper_joint": round(before, 4)},
+                    "action_result": values,
+                    "measured": {"gripper_joint": round(st["positions"]["gripper_joint"], 4)},
+                    "error": round(st["error"]["gripper_joint"], 4),
+                    "velocity_after": vel,
+                    "sim_readings_crosscheck": {"gripper_joint": round(ctx.joints()["gripper_joint"], 4)},
+                    "bound": {"figure": t_grip["figure"], "tolerance": t_grip["tolerance"],
+                              "rule": "action succeeds and gripper_joint within the absolute tolerance; at rest"},
+                    "problems": problems}
+
+        out.append(run_motion(ctx, "arm", do_arm))
+        out.append(run_motion(ctx, "gripper", do_grip))
+    finally:
+        rb.close()
+    return out
+
+
 #: Each robot's smoke run (workspace spec §3's list): a robot of the registry without one
 #: fails its case (a missing smoke run is a defect).
 SMOKE = {
     "myagv": drive_motions,
     "rosmaster_x3_plus": lambda ctx: drive_motions(ctx) + rosmaster_arm_motions(ctx),
     "rebot_b601_rs": rebot_b601_rs_motions,
+    "so101": so101_motions,
     "ainex": ainex_motions,
 }
 

@@ -6,13 +6,14 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 import time
 
 import numpy as np
 import pytest
 
-from conftest import (REPO, SIM, Spawn, docker_containers, docker_ok, port_free, running_sim,
-                      wait_port_free)
+from conftest import (REPO, SIM, Spawn, docker_containers, docker_ok, port_free, real_time_problems,
+                      running_sim, wait_port_free)
 
 import protocol
 import worktop_objects
@@ -111,6 +112,73 @@ def test_duplicate_and_busy_refusals_and_isolation(sim, logdir):
     c.close()
     assert a.stop() == 0
     assert_released("myagv", [9391])
+
+
+def test_two_arms_work_side_by_side_in_real_time(sim, logdir):
+    """Spec §2.3 *Chosen place*: both arms on the island at their places, each on its own
+    wire, move at the same time with every camera streaming, in real time; the first one's
+    pose is untouched by the second's arrival and removal."""
+    places = {ARM: (-0.52, 0.68, 0), "so101": (-0.52, -0.72, 0)}
+    ports = {ARM: 9396, "so101": 9397}
+    moves = {ARM: ("/rebotarm/follow_joint_trajectory", [f"joint{i}" for i in range(1, 7)],
+                   ([0.3, -0.5, -0.6, 0.3, 0.2, 0.4], [-0.3, -0.2, -0.3, -0.2, -0.2, -0.4])),
+             "so101": ("/joint_trajectory_controller/follow_joint_trajectory",
+                       ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_flex_joint",
+                        "wrist_flex_joint", "wrist_roll_joint"],
+                       ([0.4, -0.6, 0.5, 0.4, 0.6], [-0.4, -0.2, 0.0, 0.0, -0.6]))}
+    images = {ARM: ["/camera/camera/color/image_raw",
+                    "/camera/camera/aligned_depth_to_color/image_raw"], "so101": ["/image_raw"]}
+    spawns, bridges, frames, results = {}, {}, {}, {rid: [] for rid in places}
+    until = [0.0]
+
+    def move(rid):
+        action, names, points = moves[rid]
+        rb = Rosbridge("127.0.0.1", ports[rid])
+        k = 0
+        while time.monotonic() < until[0]:
+            res = rb.action(action, "control_msgs/action/FollowJointTrajectory", {"trajectory": {
+                "joint_names": names, "points": [{"positions": points[k % 2], "time_from_start":
+                                                  {"sec": 2, "nanosec": 0}}]}}, timeout=30)
+            results[rid].append(res.get("status"))
+            k += 1
+        rb.close()
+    try:
+        for rid, at in places.items():
+            spawns[rid] = Spawn(rid, SIM_PORT, ports[rid], at=at, log=logdir / f"lc-2-{rid}.log")
+            spawns[rid].wait_ready()
+            if rid == ARM:
+                stood = robots()[ARM]["xyz"]
+        assert robots()[ARM]["xyz"] == stood
+        for rid, topics in images.items():
+            bridges[rid] = Rosbridge("127.0.0.1", ports[rid])
+            for t in topics:
+                frames[t] = 0
+
+                def count(_m, t=t):
+                    frames[t] += 1
+                bridges[rid].subscribe(t, count, compression="cbor")
+        time.sleep(2.0)
+        t0, n0, seconds = time.time(), dict(frames), 32.0
+        until[0] = time.monotonic() + seconds
+        threads = [threading.Thread(target=move, args=(rid,)) for rid in places]
+        for th in threads:
+            th.start()
+        time.sleep(seconds)
+        rate = {t: (frames[t] - n0[t]) / seconds for t in frames}
+        for th in threads:
+            th.join(40)
+        assert real_time_problems(SIM_PORT, t0) == []
+        assert all(r and set(r) == {4} for r in results.values()), results   # all SUCCEEDED
+        assert all(abs(r - 30.0) <= 3.0 for r in rate.values()), rate
+        assert spawns["so101"].stop() == 0
+        assert_released("so101", [ports["so101"]])
+        assert robots()[ARM]["xyz"] == stood and spawns[ARM].proc.poll() is None
+    finally:
+        for rb in bridges.values():
+            rb.close()
+        for sp in spawns.values():
+            sp.stop()
+    assert_released(ARM, [ports[ARM]])
 
 
 def test_worktop_objects_come_and_go_with_the_arm(sim, logdir):

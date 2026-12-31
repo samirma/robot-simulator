@@ -409,9 +409,22 @@ class Simulation:
                 "windows": [[t0, t1, round(r, 3)] for t0, t1, r in list(self.world.rtf_windows)
                             if t1 >= since]}
 
-    def _admission(self, rid, where, ports):
+    @staticmethod
+    def _chosen_place(h):
+        """The request's chosen place, `at` [x, y, heading (rad)] on the worktop, or None."""
+        at = h.get("at")
+        if at is None:
+            return None
+        if h.get("placement", "worktop") != "worktop":
+            raise ValueError("refused: a place is chosen on the worktop only")
+        if not (isinstance(at, (list, tuple)) and len(at) == 3
+                and all(isinstance(v, (int, float)) and math.isfinite(v) for v in at)):
+            raise ValueError(f"refused: a place is [x, y, heading], not {at!r}")
+        return [float(v) for v in at]
+
+    def _admission(self, rid, where, ports, at=None):
         """Refusals that need no model: duplicate id, busy startup, reserved ports and an
-        occupied worktop. Called with self.clock held."""
+        occupied worktop (unless the place on it is chosen). Called with self.clock held."""
         if rid in self.world.robots:
             raise ValueError(f"refused: robot {rid!r} is already spawned in this "
                              f"simulation ({self.world.robots[rid].state}); end that "
@@ -430,8 +443,9 @@ class Simulation:
                                  + placement_mod.NO_WORKTOP + ")")
             holder = next((o.id for o in self.world.robots.values()
                            if o.placement == "worktop"), None)
-            if holder:
-                raise ValueError(f"placement refused: the worktop already holds {holder}")
+            if holder and at is None:
+                raise ValueError(f"placement refused: the worktop already holds {holder}; "
+                                 "an arm joins it only at a chosen place (--at)")
 
     def op_precheck(self, conn, h, p):
         """The admission checks of `spawn`, reserving nothing (spawn.sh asks before it
@@ -442,13 +456,14 @@ class Simulation:
             raise ValueError(str(exc))
         with self.clock:
             self._admission(h.get("robot", ""), h.get("placement", "worktop"),
-                            tuple(int(x) for x in h.get("ports", [])))
+                            tuple(int(x) for x in h.get("ports", [])), self._chosen_place(h))
         return {}
 
     def op_spawn(self, conn, h, p):
         rid = h.get("robot", "")
         where = h.get("placement", "worktop")
         ports = tuple(int(x) for x in h.get("ports", []))
+        at = self._chosen_place(h)
         if conn.instance is not None:
             raise ValueError("this connection already holds a spawn")
         try:
@@ -456,13 +471,14 @@ class Simulation:
         except registry.RegistryError as exc:
             raise ValueError(str(exc))
         with self.clock:
-            self._admission(rid, where, ports)
+            self._admission(rid, where, ports, at)
             self.starting = rid
         try:
             rm = robot_model.load(robot)
             prefix = f"{rid}/"
             t0 = time.time()
-            pl = placement_mod.place(self.world, self.surfaces, rm, where, robot.mobile, prefix)
+            pl = placement_mod.place(self.world, self.surfaces, rm, where, robot.mobile, prefix) \
+                if at is None else placement_mod.place_at(self.world, self.surfaces, rm, at, prefix)
             inst = Instance(id=rid, rm=rm, prefix=prefix, placement=where, xyz=pl.xyz,
                             yaw=pl.yaw, ports=ports, token=secrets.token_hex(8))
             inst.info["at_scene_objects"] = pl.at_scene_objects
@@ -565,7 +581,9 @@ class Simulation:
                 "base": base, "bodies": bodies, "sites": sites, "ctrl": ctrl}
 
     def op_bodies(self, conn, h, p):
-        """World poses of named bodies (scene objects included)."""
+        """World poses of named bodies (scene objects included), each with the positions of
+        its hinge and slide joints (`joints` {name: rad or m}) where it has any; and, where
+        the scene has a charging plug, whether it is in the phone's port (`seated`)."""
         w = self.world
         out = {}
         with w.lock:
@@ -573,8 +591,16 @@ class Simulation:
                 b = mujoco.mj_name2id(w.model, mujoco.mjtObj.mjOBJ_BODY, name)
                 if b >= 0:
                     out[name] = sensors.body_pose(w, b)
+                    joints = {w.model.joint(j).name: float(w.data.qpos[w.model.jnt_qposadr[j]])
+                              for j in range(w.model.body_jntadr[b],
+                                             w.model.body_jntadr[b] + w.model.body_jntnum[b])
+                              if w.model.jnt_type[j] in (mujoco.mjtJoint.mjJNT_HINGE,
+                                                         mujoco.mjtJoint.mjJNT_SLIDE)}
+                    if joints:
+                        out[name]["joints"] = joints
             t = float(w.data.time)
-        return {"bodies": out, "sim_time": t}
+            latch = {} if w.latch is None else {"seated": w.latch.seated}
+        return {"bodies": out, "sim_time": t, **latch}
 
     def op_scene(self, conn, h, p):
         """Scene facts: model counts, the scene-only portion, bodies with free joints."""
@@ -1094,7 +1120,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="simulation.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--engine", required=True, choices=sorted(scenes.ENGINES))
     ap.add_argument("--scene", default=None)
-    ap.add_argument("--objects", default=None, choices=sorted(worktop_objects.TASK_SETS))
+    ap.add_argument("--objects", default=None, choices=sorted(worktop_objects.set_names()))
     ap.add_argument("--sim-port", type=int, default=protocol.DEFAULT_SIM_PORT, dest="sim_port")
     ap.add_argument("--mujoco", action="store_true")
     return ap
@@ -1111,7 +1137,7 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.objects:
-        engines = worktop_objects.TASK_SETS[args.objects]["models"]
+        engines = worktop_objects.set_engines(args.objects)
         if args.engine not in engines:
             print(f"error: --objects: {args.objects} is made of {', '.join(engines)} models "
                   f"(--engine {next(iter(engines))}), not on the {args.engine} engine",

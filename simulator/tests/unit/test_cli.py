@@ -47,6 +47,17 @@ def test_spawn_refuses_unknown_and_abbreviated_flags():
     assert run(SIM / "spawn.sh", "myagv", "--place", "floor").returncode != 0
 
 
+def test_spawn_takes_a_place_for_an_arm_on_the_worktop_only():
+    """`--at X Y DEG` (spec §2.3 *Chosen place*), refused before anything is started."""
+    for args, why in ((("myagv", "--at", "0", "0", "0"), "--at places an arm"),
+                      (("so101", "--placement", "floor", "--at", "0", "-1.5", "-90"),
+                       "a place on the worktop"),
+                      (("so101", "--at", "0", "0"), "expected 3 arguments")):
+        out = run(SIM / "spawn.sh", *args)
+        assert out.returncode != 0 and why in out.stdout, (args, out.stdout[-500:])
+    assert "--at X Y DEG" in run(SIM / "spawn.sh", "--help").stdout
+
+
 def test_spawn_refuses_arm_port_as_unknown_flag():
     out = run(SIM / "spawn.sh", "rebot_b601_rs", "--arm-port", "9999")
     assert out.returncode != 0 and "unrecognized arguments: --arm-port" in out.stdout

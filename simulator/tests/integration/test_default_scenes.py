@@ -50,6 +50,9 @@ SPOTS = {
     ("molmospaces", "rebot_b601_rs"): ((-0.3819999726666255, 0.2180100565565969,
                                         1.1000100382472997, 0.0), True),
     ("robocasa", "rebot_b601_rs"): ((2.202176384636008, -0.26, 0.92, -math.pi / 3), False),
+    ("molmospaces", "so101"): ((-0.3819999726666255, 0.2180100565565969,
+                                1.1000100382472997, 0.0), True),
+    ("robocasa", "so101"): ((2.231088192318004, -0.2, 0.92, -math.pi / 2), True),
 }
 #: The objects at the reference's poses in the robot's base frame (x, y, heading): its
 #: apple, plate, bowl and mug, the tomato at its lemon's and the egg at its banana's

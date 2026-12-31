@@ -11,12 +11,17 @@ WIRE = Path(__file__).resolve().parents[1]
 class Plan:
     def __init__(self):
         self.procs = []     # (label, command)
+        self.oneshots = []  # (label, command): boot steps the wire is ready only once they
+        #                     have exited with status 0 (a controller spawner)
         self.params = {}    # ROS 1 parameter name -> value, overriding / supplying ros.yml values
         self.prepare = []   # shell commands run (in order, to completion) before the graph
         self.overlays = []  # setup.bash files sourced for every process
 
     def add(self, label, cmd):
         self.procs.append((label, [str(c) for c in cmd]))
+
+    def add_oneshot(self, label, cmd):
+        self.oneshots.append((label, [str(c) for c in cmd]))
 
 
 def ros1_emulated(plan: Plan, node: str):

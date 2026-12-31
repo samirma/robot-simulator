@@ -14,7 +14,7 @@ from robot_console.profiles import (
 
 EXPECTED = {  # console spec §1.1
     "myagv": ("ros1", "base"), "ainex": ("ros1", "walk"), "rosmaster_x3_plus": ("ros1", "base"),
-    "rebot_b601_rs": ("ros2", "none"),
+    "rebot_b601_rs": ("ros2", "none"), "so101": ("ros2", "none"),
 }
 # Pinned revisions (or, for a saved page, digests) identified by the robot specification (robots_specs/<id>.md).
 PINNED = {
@@ -27,6 +27,7 @@ PINNED = {
                           "20250804133809"},         # + the Astra Pro Plus product page's Wayback snapshot
     "rebot_b601_rs": {"7506dc0fc5c2a7787dcb974d89d13f9f49d16d61", "6415d43130d1e143c70dc106096a857ac5556f81",
                       "9a11121700cb4780e273e34141f6402fe184321d"},     # + realsense-ros 4.58.4 (the D405's driver)
+    "so101": {"e166df9d51f43b24da9b99047c6c51c306bda74f", "cb2ae6bc0a312de629f84fef933fb3e07dac1ef8"},
 }
 TRACE = re.compile(r"^(?P<key>[A-Za-z0-9_.-]+):(?P<path>[^#\s]+)#L\d+")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -122,7 +123,7 @@ def test_every_entry_is_traced(pid):
 
 #: How a profile's text would name other profiles (None: a group of them).
 PROFILE_NAMES = {"myagv": ("myagv",), "ainex": ("ainex",), "rosmaster_x3_plus": ("rosmaster", "x3 plus", "x3plus"),
-                 "rebot_b601_rs": ("rebot", "b601"), None: ("wheeled bases",)}
+                 "rebot_b601_rs": ("rebot", "b601"), "so101": ("so101", "so-101"), None: ("wheeled bases",)}
 
 
 @pytest.mark.parametrize("pid", SUPPORTED_IDS)
@@ -182,7 +183,7 @@ def test_camera_sets():
     camera, so its D405 wrist camera's colour and aligned depth streams are optional. The AiNex's head camera and the
     ROSMASTER's Astra colour and depth streams come with their authoritative boots (the Astra's infrared frames are
     optional: its driver may run without them), and the ROSMASTER arm's USB camera is optional (the authoritative
-    boot does not start it)."""
+    boot does not start it). The SO-101's bringup starts no camera either: its usb_cam wrist camera is optional."""
     cams = {p.id: [(c.topic, c.optional) for c in p.cameras] for p in load_all()}
     assert cams == {
         "myagv": [("/usb_cam/image_raw", True), ("/usb_cam/image_raw/compressed", True)],
@@ -192,6 +193,7 @@ def test_camera_sets():
                               ("/usb_cam/image_raw/compressed", True)],
         "rebot_b601_rs": [("/camera/camera/color/image_raw", True),
                           ("/camera/camera/aligned_depth_to_color/image_raw", True)],
+        "so101": [("/image_raw", True)],
     }
     assert {c.topic: c.kind for p in load_all() for c in p.cameras if c.kind != "color"} == {
         "/camera/camera/aligned_depth_to_color/image_raw": "depth",
@@ -379,7 +381,8 @@ def test_sensor_sets_are_the_manufacturer_topics():
         "myagv": ["/imu", "/scan", "/point_cloud", "/joint_states"],
         "ainex": ["/ros_robot_controller/imu_raw", "/imu_corrected", "/imu", "/ros_robot_controller/mag"],
         "rosmaster_x3_plus": [t for t, _, _ in X3_SENSORS.values()],
-        "rebot_b601_rs": ["/joint_states"] + MOTOR_TOPICS + ["/arm_status"]}
+        "rebot_b601_rs": ["/joint_states"] + MOTOR_TOPICS + ["/arm_status"],
+        "so101": ["/joint_states"]}
 
 
 def test_x3_sensors_show_their_messages_with_units():
@@ -603,6 +606,27 @@ def test_rebot_controls_are_the_controllers_goals():
         "/camera/camera/color/image_raw", "/camera/camera/aligned_depth_to_color/image_raw"]
 
 
+def test_so101_namespace_and_camera():
+    """The SO-101 bringup's `namespace` is empty by default and, with use_namespace, prefixes the joint names too; the
+    camera boot runs apart from it, so the camera's names stay global. Both its ros2_control action servers preempt a
+    running goal. Its wrist camera is usb_cam's default stream (640x480 yuyv at 30 Hz) with its CameraInfo, raw only,
+    and is named as optional with the boot that starts it."""
+    p = load("so101")
+    assert (p.namespace.default, p.namespace.joint_prefix) == ("", "{ns}/")
+    assert p.resolve("/joint_states", "arm1") == "/arm1/joint_states"
+    for name in ("/tf", "/tf_static", "/image_raw", "/camera_info", "/set_capture"):
+        assert p.resolve(name, "arm1") == name
+    assert {c.id: (c.name, c.type, c.busy) for c in p.controls} == {
+        "arm_trajectory": ("/joint_trajectory_controller/follow_joint_trajectory",
+                           "control_msgs/action/FollowJointTrajectory", "preempt"),
+        "gripper": ("/gripper_controller/gripper_cmd", "control_msgs/action/ParallelGripperCommand", "preempt")}
+    (cam,) = p.cameras
+    assert (cam.topic, cam.encodings, cam.rate_hz, cam.camera_info, cam.optional, cam.compressed) == (
+        "/image_raw", ("yuv422_yuy2",), 30, "/camera_info", True, False)
+    assert "usb_cam_node_exe" in cam.missing_note
+    assert not [e.name for e in p.required() if e.name in ("/image_raw", "/camera_info", "/set_capture")]
+
+
 def test_rebot_action_servers_do_not_preempt():
     """What the reBot's servers do with a goal that arrives while one runs (console spec §1.1,
     §2.2): the arm's rejects it (arm_goal_callback returns REJECT in TRAJ_RUNNING, which an
@@ -706,12 +730,12 @@ def placeholders(template):
 
 
 def test_namespace_only_where_documented():
-    """Only the reBot's hardware interface is namespace-configurable: the bringup's arm_namespace
+    """Only the two arms' hardware interfaces are namespace-configurable. The reBot's: the bringup's arm_namespace
     launch argument (default "rebotarm") prefixes every name the controller creates, while
     robot_state_publisher's /robot_description, /tf and /tf_static stay global; joint names are
-    not prefixed."""
+    not prefixed. The SO-101's: test_so101_namespace_and_camera."""
     for p in load_all():
-        assert (p.namespace is not None) == (p.id == "rebot_b601_rs"), p.id
+        assert (p.namespace is not None) == (p.id in ("rebot_b601_rs", "so101")), p.id
     p = load("rebot_b601_rs")
     assert p.namespace.default == "rebotarm" and p.namespace.joint_prefix == ""
     assert p.resolve("/follow_joint_trajectory", "rebotarm") == "/rebotarm/follow_joint_trajectory"
@@ -723,7 +747,7 @@ def test_namespace_only_where_documented():
     for c in p.controls:                                   # joint names carry no namespace
         assert "{joint_prefix}" not in str(c.template), c.id
     for other in load_all():
-        if other.id != "rebot_b601_rs":
+        if other.id not in ("rebot_b601_rs", "so101"):
             with pytest.raises(ProfileError, match="no namespace override"):
                 check_namespace_allowed(other, "robot1")
             check_namespace_allowed(other, None)
@@ -751,7 +775,7 @@ def test_reads_are_documented_measurements_of_control_fields(pid):
             assert float(v.get("scale", 1)) != 0
     ids = {pid: [r["id"] for r in load(pid).raw.get("reads") or []] for pid in SUPPORTED_IDS}
     assert ids == {"myagv": [], "ainex": ["head_position", "joint_positions"], "rosmaster_x3_plus": ["current_angle"],
-                   "rebot_b601_rs": []}
+                   "rebot_b601_rs": [], "so101": []}
 
 
 # ------------------------------------------------------------------ AiNex: one control per servo
@@ -931,8 +955,10 @@ def test_profile_loader_refuses_inconsistent_maps_groups_and_polls():
 @pytest.mark.parametrize("unknown", ["turtlebot", "so100"])
 def test_id_refusals(unknown):
     with pytest.raises(ProfileError, match=f"unknown robot id '{unknown}'. Accepted ids: "
-                                           "myagv, ainex, rosmaster_x3_plus, rebot_b601_rs$"):
+                                           "myagv, ainex, rosmaster_x3_plus, rebot_b601_rs, so101$"):
         select_id(unknown)
     with pytest.raises(ProfileError, match="'rebot_b601_rs' is an arm.*myagv, ainex, rosmaster_x3_plus$"):
         select_id("rebot_b601_rs", teleop=True)
+    with pytest.raises(ProfileError, match="'so101' is an arm.*myagv, ainex, rosmaster_x3_plus$"):
+        select_id("so101", teleop=True)
 

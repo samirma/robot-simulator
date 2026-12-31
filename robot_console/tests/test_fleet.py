@@ -23,7 +23,8 @@ def test_passes_on_matching_wire(fake, pid):
     srv = fake(wire_spec(p))
     code, out = fleet("--url", srv.url)
     assert code == 0, out
-    label = pid + (f" (namespace /{p.namespace.default})" if p.namespace else "")    # the hardware default
+    default = p.namespace.default if p.namespace else ""                             # the hardware default
+    label = pid + (f" (namespace /{default})" if default else "")
     assert f"robot {label}: typed validation PASS" in out and out.rstrip().endswith("PASS")
     for c in p.cameras:
         if c.optional and p.endpoint(c.topic).optional:   # not on this wire (its optional rows are absent): reported, not failed
@@ -67,6 +68,16 @@ def test_missing_wrist_camera_is_reported_and_passes(fake):
     code, out = fleet("--url", srv.url, "--expect", "rebot_b601_rs")
     assert code == 0 and "camera /camera/camera/color/image_raw (optional): MISSING" in out, out
     assert "camera /camera/camera/aligned_depth_to_color/image_raw (optional): LIVE" in out, out
+
+
+def test_so101_without_its_camera_boot_passes(fake):
+    """The SO-101's usb_cam camera boot runs apart from the arm bringup, so its rows are optional (console spec §1.1):
+    an arm without it passes, the camera reported optional and missing with the command that starts it."""
+    srv = fake(wire_spec(load("so101")))
+    code, out = fleet("--url", srv.url, "--expect", "so101")
+    assert code == 0 and "robot so101: typed validation PASS" in out and out.rstrip().endswith("PASS"), out
+    line = next(x for x in out.splitlines() if "camera /image_raw (optional): MISSING" in x)
+    assert "usb_cam_node_exe" in line, line
 
 
 def test_myagv_without_its_camera_boot_passes(fake):
@@ -266,4 +277,4 @@ def test_missing_camera_reported(fake):
 @pytest.mark.parametrize("unknown", ["turtlebot", "so100"])
 def test_unknown_id(unknown):
     code, out = fleet("--url", "ws://127.0.0.1:1", "--expect", unknown)
-    assert code == 2 and "unknown robot id" in out and "Accepted ids: myagv, ainex, rosmaster_x3_plus, rebot_b601_rs\n" in out, out
+    assert code == 2 and "unknown robot id" in out and "Accepted ids: myagv, ainex, rosmaster_x3_plus, rebot_b601_rs, so101\n" in out, out

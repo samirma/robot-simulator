@@ -60,16 +60,18 @@ def wait_port_free(port: int, timeout: float = 20.0) -> bool:
 class Sim:
     """A running `kitchen.sh start` simulation."""
 
-    def __init__(self, engine: str, scene: str, port: int, log: Path):
+    def __init__(self, engine: str, scene: str, port: int, log: Path, objects: str = ""):
         self.engine, self.scene, self.port, self.log = engine, scene, port, log
+        self.objects = objects
         self.proc = None
 
     def start(self, timeout: float = 240.0):
         self.logf = open(self.log, "w")
         self.proc = subprocess.Popen(
             [str(SIM / "kitchen.sh"), "start", "--engine", self.engine, "--scene", self.scene,
-             "--sim-port", str(self.port)], stdout=self.logf, stderr=subprocess.STDOUT,
-            start_new_session=True)
+             "--sim-port", str(self.port),
+             *(["--objects", self.objects] if self.objects else [])],
+            stdout=self.logf, stderr=subprocess.STDOUT, start_new_session=True)
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             if self.proc.poll() is not None:
@@ -99,11 +101,13 @@ class Sim:
 class Spawn:
     """A running `spawn.sh` process."""
 
-    def __init__(self, robot, sim_port, port, placement=None, log=None):
+    def __init__(self, robot, sim_port, port, placement=None, log=None, at=None):
         self.robot, self.sim_port, self.port = robot, sim_port, port
         args = [str(SIM / "spawn.sh"), robot, "--sim-port", str(sim_port), "--port", str(port)]
         if placement:
             args += ["--placement", placement]
+        if at:
+            args += ["--at", *map(str, at)]
         self.log = log
         self.logf = open(log, "w")
         self.proc = subprocess.Popen(args, stdout=self.logf, stderr=subprocess.STDOUT,

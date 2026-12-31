@@ -19,7 +19,7 @@ parameters the client library declares on every ROS 2 node (`use_sim_time`,
 `/parameter_events` publishers) — is not part of it. Infrastructure may appear on a wire
 but never alters or replaces a vendor-owned name or behaviour. The **reference project**
 is the prior version of this workspace, github.com/samirma/robot-simulator at revision
-`34547ae`. A **worktop robot** is a robot of `kind` `arm` (the reBot Arm B601-RS); its
+`34547ae`. A **worktop robot** is a robot of `kind` `arm` (the reBot Arm B601-RS and the SO-101); its
 **worktop objects** are six objects — an apple, a plate, a bowl, a mug, a tomato and an
 egg, loaded from the selected engine (§2.3) — that are part of every scene with a worktop, staged
 on it when the simulation starts and independent of any robot (§2.2, §2.3). The **reference survey's spots** are the worktop spots the reference
@@ -125,8 +125,8 @@ kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujo
   Each engine names its own sources and default scene (§2.1), and `--help` lists them. A
   source the chosen engine does not have is refused with a message naming the engine that
   has it, and an id outside the source's range is refused with that range.
-* **`--objects <set>`** stages the objects of one **task set** (§2.3) in place of the six
-  worktop objects. Without it nothing differs from a simulator that has no task sets. An
+* **`--objects <set>`** stages the objects of one **task set** or **table set** (§2.3) in
+  place of the six worktop objects. Without it nothing differs from a simulator that has no task sets. An
   unknown set is refused with the list of sets, and a set the chosen engine does not have is
   refused naming the engine that has it, both before anything is loaded. A scene where the
   set cannot be staged is refused too (§2.3).
@@ -170,7 +170,7 @@ kitchen.sh start [--engine molmospaces|robocasa] [--scene <source>:<id>] [--mujo
 ### 2.3 Spawning a robot — `spawn.sh`
 
 ```sh
-spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
+spawn.sh <id> [--placement worktop|floor] [--at <x> <y> <deg>] [--sim-port <p>] [--port <p>]
 ```
 
 * `<id>` is one robot id in the robot specification. `spawn.sh --help` lists every
@@ -209,8 +209,8 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   runs its own ROS graph, so robots sharing one simulation never share or collide on names.
 * **Placement.** `--placement` (default `worktop`) stands the robot on the worktop or on
   the floor. On the worktop it stands on a spot clear of the objects there; spawning onto
-  the worktop of a scene with none, one already holding a robot, or one with no clear
-   spot, is refused. A worktop robot is tried, in order, at the reference survey's spots
+  the worktop of a scene with none, one already holding a robot (unless the place is
+   chosen, below), or one with no clear spot, is refused. A worktop robot is tried, in order, at the reference survey's spots
    (**Terms**): on iTHOR, ProcTHOR and `test`, the
    reference's tabletop search — the robot at the rim of the worktop facing in, with the
    most of its forward workspace over the worktop — first; on RoboCasa, the reference's
@@ -251,6 +251,17 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   and be free of interpenetration deeper than 1 mm with the scene, the robot and the other
   objects. If no placement satisfies all applicable requirements, spawning
   refuses with a diagnostic and leaves no robot or wire resources behind.
+* **Chosen place.** `--at <x> <y> <deg>` stands an arm on the worktop with its base frame at
+  the world x and y (m) given and its heading (degrees, 0 along world +x), exactly, so that
+  several arms can share one worktop, each with its own wire. It goes only with
+  `--placement worktop` and a robot of `kind` `arm`; anything else is refused. Nothing is
+  searched for, moved, staged or cleared: earlier robots and every scene object stay as they
+  are. The spawn is refused, saying why, when the worktop does not carry the arm's whole base
+  there, when the arm in its home pose would interpenetrate the scene, an object or an earlier
+  robot by more than 1 mm, or while the six objects stand moved around an arm placed without
+  a chosen place, since they return when that arm leaves. Camera clearance is not required:
+  whoever chose the place chose what its cameras see. A chosen place is the only way onto a
+  worktop that already holds a robot.
 * **Worktop objects.** The scene is more than what its loader builds: its six worktop
   objects are the scene's own, staged at `start` and independent of robots — a robot's
   spawn never brings, removes or counts them.
@@ -281,7 +292,7 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   the objects cleared for it return with the pose and velocity they had when cleared. In
   a scene that started without the six objects (§2.2) an arm stands alone at the first of
   the reference survey's spots where it fits: no objects come with it and nothing is
-  cleared. A robot on the floor, and a mobile robot on the worktop, moves none of them.
+  cleared. An arm at a chosen place moves none of them either. A robot on the floor, and a mobile robot on the worktop, moves none of them.
   The spawn's reply and the control port's `robots` and `scene` answers name the objects
   an arm stands among and the scene objects cleared for them; `scene` also names the
   scene's own. The reBot Arm B601-RS fits at the staging spot of `ithor:1` and of `test`;
@@ -326,6 +337,58 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   * A scene with no worktop, or with no spot among the survey's first 40 where the set stands
     clear, is refused with a message naming the set and the reason; it does not start
     without the objects, as it does for the six.
+* **Table sets.** A table set is a task for two arms on one table, staged with
+  `--objects <set>` (§2.2) in place of the six worktop objects, on the `molmospaces` engine
+  only. Its objects are the simulator's own models and stand relative to the table, not to
+  an arm: at places (u, v) in an area of 1.40 × 0.84 m centred on the worktop's top face, u
+  along its longer side (+x or +y), v a quarter turn left of u. The control port gives the
+  area's corner, where u = v = 0, and heading (`scene`, `staging.scene.frame`).
+
+  | Set | Task |
+  | --- | --- |
+  | `coffee` | Put the capsule in the machine's holder, lock it in, and set the cup under the outlet. |
+  | `charge-phone` | One arm holds the phone while the other plugs its charger in. |
+
+  | Set | Object | u, v (m) | | Mass |
+  | --- | --- | --- | --- | --- |
+  | `coffee` | tray | 0.282, 0.649 | loose | 960 g |
+  | `coffee` | coffee_machine | 0.220, 0.620 | loose | 2196 g |
+  | `coffee` | capsule_holder | 0.220, 0.620 | loose | 63 g |
+  | `coffee` | capsule | 1.285, 0.420 | loose | 12 g |
+  | `coffee` | paper_cup | 1.270, 0.550 | loose | 30 g |
+  | `charge-phone` | stand | 0.750, 0.365 | loose | 60 g |
+  | `charge-phone` | phone | 0.750, 0.365 | loose | 190 g |
+  | `charge-phone` | plug_rest | 1.285, 0.420 | fixed | 10 g |
+  | `charge-phone` | charger | 1.150, 0.740 | fixed | 74 g |
+
+  * They are placed as the scene starts, before any robot, and no robot moves them. Every
+    loose object of the scene on that worktop is cleared for as long as the simulation runs.
+    They stand on the worktop's collision geometry, which a scene may have a few millimetres
+    off the drawn top.
+  * A scene with no worktop, or with one that is smaller than the area, not level, or where
+    the objects do not stand clear, is refused, naming the set and the reason.
+  * An arm on that worktop takes its place from `--at` (*Chosen place*); without it the spawn
+    is refused, saying so.
+  * **`coffee`**: a coffee machine, 262 × 144 × 285 mm, on a round tray, its front turned to
+    (0.46, 0.20). Its `lever` turns from 0° (the holder is locked in) to 50° with less than
+    6 N at its edge and stays where it is left. The loose capsule holder, light grey, starts in the slot;
+    its well is empty, 44 mm wide and 22 mm deep. With the lever up it goes in when offered up
+    to 4 mm off sideways or in height, with at most 3 N; locked, it stays in at a pull of
+    15 N, and cannot go in. The capsule, 41 mm wide and 25 mm high, seats when it is let go
+    5 mm above the well, up to 4 mm off its centre and tilted up to 10°. The empty paper cup is
+    64 mm wide and 85 mm high. `outlet` is a point 68 mm ahead of the machine's centre and
+    0.14 m above its foot, without mass or contact.
+  * **`charge-phone`**: a phone, 75 × 155 × 9 mm, stands landscape on a loose stand, leaning
+    back 15°, its middle 80 mm high, its screen facing +u and its port +v. The stand's
+    friction with the table is 0.45, so that phone and stand slide at about 1.1 N. A collar
+    round the port, 8 mm deep, leads in a plug that is up to 5 mm off sideways or 10° turned.
+    The plug, its blue grip 28 × 12 × 7 mm, lies on a fixed rest at the end of a 0.60 m cable from
+    the fixed charger block, tip to −v. The plug **snaps in** once it is at least 4.5 mm deep in
+    the port, at most 1.5 mm off its centre and 8° off its axis, and has been pressed home with
+    3 N for 0.2 s without a break. A phone that nothing holds slides away before that, however fast
+    the plug comes, so it takes both arms. A pull of more than 8 N along the port takes
+    the plug out again. The phone's screen shows a battery while it is in, and the
+    control port says so (`bodies`, `seated`).
 * **One wire per robot**: every robot is a single body with one
   interface, served on `--port` in its recorded ROS dialect; there is no assembly and no
   `--arm-port`.
@@ -482,7 +545,11 @@ in this document means these.
   its initial pose but not its full travel paths; the support surface is not counted as a camera-clearance hit. Also
   verify the refusals for no worktop, an occupied worktop and no clear worktop spot,
   open-floor facing, repeatable spot and heading for identical inputs, and that every
-  refusal leaves no robot or wire resources. Verify the staging: the scene's six objects
+  refusal leaves no robot or wire resources. Verify a chosen place: two arms on one worktop
+  at the exact places given, in either order, the second moving neither the first nor an
+  object; the refusals for a place off the worktop, over its edge, through an object or
+  another arm, for a robot that is no arm and for the floor; and real time held with both
+  arms moving and every camera streaming. Verify the staging: the scene's six objects
   at the first reference survey spot where they stand clear, with no robot involved; for
   a worktop robot the six objects at their poses, standing on the surface, the working
   area's loose objects cleared, and refusal when no spot leaves every object supported

@@ -131,13 +131,14 @@ def test_rebot_finger_scale_is_read_from_the_record():
 
 #: Workspace spec §3's smoke-run motions, by robot: a wheeled base drives forward, back,
 #: sideways and turns; the ROSMASTER X3 PLUS also moves its arm and gripper; the reBot Arm
-#: B601-RS its arm and gripper; the AiNex turns its head (each head joint it records), walks
+#: B601-RS and the SO-101 their arm and gripper; the AiNex turns its head (each head joint it records), walks
 #: and stops, and plays an action group.
 DRIVE = {"drive_forward", "drive_back", "drive_left", "drive_right", "drive_turn"}
 SPEC_MOTIONS = {
     "myagv": DRIVE,
     "rosmaster_x3_plus": DRIVE | {"arm", "gripper"},
     "rebot_b601_rs": {"arm", "gripper"},
+    "so101": {"arm", "gripper"},
     "ainex": {"head_pan", "head_tilt", "walk", "action_group"},
 }
 REGISTRY = [r["id"] for r in evidence.registry()]

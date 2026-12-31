@@ -204,6 +204,8 @@ JUDGED_BY = {
                       "end-effector repeatability": "test_motion",
                       "camera and lidar mount poses": "here",
                       "camera horizontal field of view": "here"},
+    "so101": {"arm joint final position": "test_motion",
+              "gripper final position": "test_motion"},
 }
 
 
@@ -260,7 +262,7 @@ def mount_poses(robot, iface, row=None) -> list:
             if kind == "camera":
                 pos = d.cam_xpos[i]
                 rot = d.cam_xmat[i].reshape(3, 3) @ \
-                    CAMERA_AXES["optical" if "optical" in name else "link"].T
+                    CAMERA_AXES[mount.get("axes", "optical" if "optical" in name else "link")].T
             else:
                 pos, rot = d.site_xpos[i], d.site_xmat[i].reshape(3, 3)
             parent = d.xmat[b].reshape(3, 3)
@@ -589,6 +591,63 @@ def rebot_arm(port, sim_port):
     return out
 
 
+SO101_ARM = ["shoulder_pan_joint", "shoulder_lift_joint", "elbow_flex_joint", "wrist_flex_joint",
+             "wrist_roll_joint"]
+
+
+def so101_arm(port, sim_port):
+    """The recorded examples: the arm trajectory, by topic and by action, and the gripper goal
+    are reached within the recorded tolerances and held with no command watchdog."""
+    out = []
+    names = SO101_ARM
+    target = [0.3, -0.3, 0.3, 0.3, 0.5]
+    t_arm = motion.tol("so101", "arm joint final position")["absolute"]
+    t_grip = motion.tol("so101", "gripper final position")["absolute"]
+    rb = Rosbridge("127.0.0.1", port)
+    try:
+        rb.advertise("/joint_trajectory_controller/joint_trajectory",
+                     "trajectory_msgs/msg/JointTrajectory")
+        time.sleep(0.8)
+        rb.publish("/joint_trajectory_controller/joint_trajectory", trajectory(names, target))
+        err = motion.wait_joints(sim_port, "so101", dict(zip(names, target)), t_arm, 8)
+        if max(err.values()) > t_arm:
+            out.append(f"so101 arm error {err}")
+        res = rb.action("/joint_trajectory_controller/follow_joint_trajectory",
+                        "control_msgs/action/FollowJointTrajectory",
+                        {"trajectory": trajectory(names, [-v for v in target])}, timeout=20)
+        if res.get("status") != SUCCEEDED or (res.get("values") or {}).get("error_code") != 0:
+            out.append(f"so101 trajectory action result: {res}")
+        err = motion.wait_joints(sim_port, "so101", {n: -v for n, v in zip(names, target)},
+                                 t_arm, 8)
+        if max(err.values()) > t_arm:
+            out.append(f"so101 arm error after its action {err}")
+        # the gripper action: goal reached, result reported
+        res = rb.action("/gripper_controller/gripper_cmd",
+                        "control_msgs/action/ParallelGripperCommand",
+                        {"command": {"name": ["gripper_joint"], "position": [1.0],
+                                     "velocity": [], "effort": []}}, timeout=20)
+        if not res.get("result", False):
+            out.append(f"so101 gripper action result: {res}")
+        # no effort state interface is configured: effort is not measured and reads 0.0,
+        # never the controller's uninitialised member
+        effort = ((res.get("values") or {}).get("state") or {}).get("effort")
+        if effort != [0.0]:
+            out.append(f"so101 gripper result state.effort {effort}, expected [0.0]")
+        err = motion.wait_joints(sim_port, "so101", {"gripper_joint": 1.0}, t_grip, 8)
+        if err["gripper_joint"] > t_grip:
+            out.append(f"so101 gripper error {err}")
+        time.sleep(HOLD_S)
+        j = motion.joints(sim_port, "so101")
+        drift = {n: round(j[n] + v, 4) for n, v in zip(names, target) if abs(j[n] + v) > t_arm}
+        if drift or abs(j["gripper_joint"] - 1.0) > t_grip:
+            out.append(f"so101 does not hold its goals: {drift}, gripper {j['gripper_joint']}")
+        if not motion.at_rest(sim_port, "so101", names + ["gripper_joint"]):
+            out.append("so101 not at rest after its goal")
+    finally:
+        rb.close()
+    return out
+
+
 def trajectory(names, positions, seconds=2):
     return {"header": {"stamp": {"sec": 0, "nanosec": 0}, "frame_id": ""}, "joint_names": names,
             "points": [{"positions": list(positions), "velocities": [], "accelerations": [],
@@ -821,6 +880,7 @@ MOTION_CHECKS = {
                                                      sim_port),
         ("arm", "gripper"): rosmaster_arm},
     REBOT: {("arm", "gripper"): rebot_arm},
+    "so101": {("arm", "gripper"): so101_arm},
     "ainex": {("head",): ainex_head,
               ("walk",): lambda port, sim_port: ainex_walk(port, sim_port)[0],
               ("action_group",): ainex_action_group},
@@ -1231,7 +1291,9 @@ def usb_cam_calibration(rid, image_topic=None):
             before = _first(rb, cam["info_topic"], throttle_rate=200, queue_length=1)
             if before is None:
                 return [f"{cam['info_topic']}: no CameraInfo"]
-            for sent in (dict(before, **SENT_CALIBRATION), before):
+            # sensor_msgs/CameraInfo names D, K, R and P in lower case in ROS 2
+            own = str.lower if iface["dialect"] == "ros2" else str
+            for sent in (dict(before, **{own(k): v for k, v in SENT_CALIBRATION.items()}), before):
                 reply = rb.call(service, {"camera_info": sent}, timeout=20)
                 out += typed(rb, rid, "service_response", service, reply)
                 if reply.get("success") is not True:
@@ -1239,7 +1301,7 @@ def usb_cam_calibration(rid, image_topic=None):
                                "success once it stored the calibration")
                 time.sleep(0.5)
                 got = _first(rb, cam["info_topic"], throttle_rate=200, queue_length=1) or {}
-                off = [f for f in CALIBRATION_FIELDS if got.get(f) != sent.get(f)]
+                off = [f for f in map(own, CALIBRATION_FIELDS) if got.get(f) != sent.get(f)]
                 if off:
                     out.append(f"{cam['info_topic']} after {service}: {off} are not the "
                                f"calibration sent ({ {f: got.get(f) for f in off} })")
@@ -1624,6 +1686,67 @@ def rebot_move_to_pose_and_safe_home(port, sim_port) -> list:
     return out + real_time_problems(sim_port, t0)
 
 
+def so101_capture(port, sim_port) -> list:
+    """/set_capture stops and starts the image, answering as the driver does (`success` false,
+    its message alone)."""
+    out = []
+    rb = Rosbridge("127.0.0.1", port)
+    try:
+        for on, word in ((False, "Stop Capturing"), (True, "Start Capturing")):
+            res = rb.call("/set_capture", {"data": on}, timeout=20)
+            if res != {"success": False, "message": word}:
+                out.append(f"/set_capture {on} answered {res}")
+            time.sleep(0.5)
+            if (_first(rb, "/image_raw", timeout=2.0) is not None) != on:
+                out.append(f"/image_raw {'silent' if on else 'still publishing'} after "
+                           f"/set_capture {on}")
+    finally:
+        rb.close()
+    return out
+
+
+def so101_torque(port, sim_port) -> list:
+    """/controller_manager/set_hardware_component_state as recorded: leaving `active` turns the
+    servos' torque off, so the outstretched arm falls; with `active` again its controllers,
+    active throughout, bring it back to their last goal, and it takes new ones."""
+    out = []
+    t_arm = motion.tol("so101", "arm joint final position")["absolute"]
+    lift = "shoulder_lift_joint"
+    rb = Rosbridge("127.0.0.1", port)
+
+    def state(label):
+        res = rb.call("/controller_manager/set_hardware_component_state",
+                      {"name": "SO_ARM101", "target_state": {"id": 0, "label": label}}, timeout=20)
+        if not res.get("ok"):
+            out.append(f"set_hardware_component_state {label} answered {res}")
+
+    def follow(positions):
+        return rb.action("/joint_trajectory_controller/follow_joint_trajectory",
+                         "control_msgs/action/FollowJointTrajectory",
+                         {"trajectory": trajectory(SO101_ARM, positions)}, timeout=20)
+    try:
+        goal = 0.6
+        follow([0.0, goal, -0.6, 0.0, 0.0])
+        motion.wait_joints(sim_port, "so101", {lift: goal}, t_arm, 8)
+        state("inactive")
+        time.sleep(2.0)
+        lying = motion.joints(sim_port, "so101")
+        if abs(lying[lift] - goal) < 0.2:
+            out.append(f"{lift} stayed at {goal:.3f} rad with the torque off")
+        state("active")
+        err = motion.wait_joints(sim_port, "so101", {lift: goal}, t_arm, 8)
+        if err[lift] > t_arm:
+            out.append(f"{lift} did not return to the controller's goal {goal:.3f} rad when "
+                       f"the torque came back: off by {err[lift]:.3f} rad")
+        res = follow([0.0] * len(SO101_ARM))
+        err = motion.wait_joints(sim_port, "so101", dict.fromkeys(SO101_ARM, 0.0), t_arm, 8)
+        if max(err.values()) > t_arm:
+            out.append(f"so101 does not move after its torque came back: {err}, {res}")
+    finally:
+        rb.close()
+    return out
+
+
 def checks(*fns):
     """Several behaviour checks run as one."""
     return lambda port, sim_port: [p for fn in fns for p in fn(port, sim_port)]
@@ -1637,7 +1760,8 @@ BEHAVIOUR_CHECKS = {"ainex": checks(ainex_app_nodes, ainex_joystick_control, ain
                                                                       "/usb_cam/image_raw"),
                                                   usb_cam_compressed, usb_cam_theora_and_depth,
                                                   usb_cam_first_frame),
-                    REBOT: rebot_move_to_pose_and_safe_home}
+                    REBOT: rebot_move_to_pose_and_safe_home,
+                    "so101": checks(so101_torque, so101_capture, usb_cam_calibration("so101"))}
 
 
 def test_recorded_behaviours(robot):
@@ -2187,6 +2311,46 @@ def rebot_limits(robot, iface) -> list:
     return out
 
 
+def so101_limits(robot, iface) -> list:
+    """Each arm joint, then the gripper, commanded beyond its recorded maximum: none goes
+    past it (within its recorded tolerance)."""
+    port, sim_port = robot.port, robot.sim_port
+    out = []
+    arm = limited(motion_row(iface, "arm"))
+    names = [field_joint(f) for f in arm]
+    t_arm = motion.tol("so101", "arm joint final position")["absolute"]
+    t_grip = motion.tol("so101", "gripper final position")["absolute"]
+    rb = Rosbridge("127.0.0.1", port)
+    try:
+        topic = motion_row(iface, "arm")["command"]["name"]
+        rb.advertise(topic, motion_row(iface, "arm")["command"]["type"])
+        time.sleep(0.8)
+        for f, name in zip(arm, names):
+            hi = float(f["max"])
+            rb.publish(topic, trajectory(names, [motion.beyond(hi) if n == name else 0.0
+                                                 for n in names]))
+            peak = motion.peak_joint(sim_port, "so101", name, 3.0)
+            if peak > hi + t_arm:
+                out.append(f"{name} reached {peak:.3f} rad, recorded maximum {hi}")
+        rb.publish(topic, trajectory(names, [0.0] * len(names)))
+        motion.wait_joints(sim_port, "so101", dict.fromkeys(names, 0.0), t_arm, 8)
+        grip = motion_row(iface, "gripper")
+        f = limited(grip)[0]
+        hi = float(f["max"])
+        try:
+            rb.action(grip["command"]["name"], grip["command"]["type"],
+                      {"command": {"name": ["gripper_joint"], "position": [motion.beyond(hi)],
+                                   "velocity": [], "effort": []}}, timeout=20)
+        except TimeoutError:
+            pass   # a goal past the jaw's travel may stall; the position is what counts
+        peak = motion.peak_joint(sim_port, "so101", "gripper_joint", 2.0)
+        if peak > hi + t_grip:
+            out.append(f"gripper_joint reached {peak:.3f} rad, recorded maximum {hi}")
+    finally:
+        rb.close()
+    return out
+
+
 def _rosmaster_reach_s(rb, sim_port, msg, joint, start, goal, timeout=8.0) -> float:
     """Seconds from publishing the ArmJoint `msg` until `joint` is 95% of the way from
     `start` to `goal` (rad)."""
@@ -2320,7 +2484,7 @@ def ainex_limits(robot, iface) -> list:
 
 #: How each robot's recorded command limits are exercised (drives through
 #: motion.drive_limits); a robot with limited command fields and no check fails.
-LIMIT_CHECKS = {REBOT: rebot_limits, "rosmaster_x3_plus": rosmaster_limits,
+LIMIT_CHECKS = {REBOT: rebot_limits, "so101": so101_limits, "rosmaster_x3_plus": rosmaster_limits,
                 "ainex": ainex_limits}
 
 

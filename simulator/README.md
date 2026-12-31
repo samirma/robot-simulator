@@ -44,6 +44,7 @@ single body with one interface, served on `--port`:
 | --- | --- | --- | --- |
 | `myagv` | ROS 1 Noetic | yes | floor |
 | `rebot_b601_rs` | ROS 2 Jazzy | arm | worktop |
+| `so101` | ROS 2 Jazzy | arm | worktop |
 | `ainex` | ROS 1 Noetic | yes (humanoid) | floor |
 | `rosmaster_x3_plus` | ROS 1 Noetic | yes | floor |
 
@@ -74,6 +75,8 @@ robot and releases its id and placement; its container exits and removes itself.
 | `shared/placement.py` | the one placement function (floor and worktop) |
 | `shared/worktop_survey.py` | the reference project's worktop survey: which surface is the worktop, the spots a worktop robot is tried at |
 | `shared/worktop_objects.py` | the six worktop objects (staged with the scene, or around an arm placed elsewhere while it is there) and the clearing of their area |
+| `shared/table_sets.py` | the objects of the two-arm tasks (`coffee`, `charge-phone`): their models and places on the table |
+| `shared/plug_latch.py` | the snap fit of the phone's charging plug |
 | `shared/robocasa_objects.py` | RoboCasa's own kitchen objects on the counters of a RoboCasa scene |
 | `shared/robot_model.py` | a registry robot as a MuJoCo spec |
 | `shared/mjutil.py` | the MuJoCo helpers the modules share (heading, subtree, geom boxes, spec edits) |
@@ -191,6 +194,19 @@ the loose objects in that area cleared as well. In a scene that started without 
 arm stands alone at the first of the survey's spots where it fits: no objects come with
 it and nothing is cleared.
 
+**Two arms on one worktop.** An arm given a place stands exactly there, beside the arms
+already on the worktop (`placement.place_at`); each has its own `--port`:
+
+```sh
+simulator/spawn.sh rebot_b601_rs --at 3.88 0.73 33
+simulator/spawn.sh so101 --at 4.46 0.84 90 --port 9091
+```
+
+`--at X Y DEG` is the base frame's world x and y in metres and its heading in degrees (0
+along +x). Nothing is moved or cleared for it; a place where the arm does not stand wholly on
+the worktop, or cuts into an object or another arm, is refused, naming what is in the way.
+(The two above are free places on the dining table of `procthor:3668`.)
+
 **What.** `shared/worktop_objects.py` stages an apple, a plate, a bowl, a mug, a tomato and
 an egg, each the selected engine's own model with its own visuals, collision geometry and
 contact settings, and each a free body: on MolmoSpaces THOR prefabs from its object library
@@ -227,6 +243,22 @@ staged copy is made opaque. The scene's loose objects are cleared within 0.90 m 
 arm's 0.83 m and half an object's width). A scene where the set cannot be staged is refused,
 not started without it. An arm fits at the objects' spot on
 `robocasa:31-2` (`mustard-scale`) and `robocasa:45-2` (`marshmallow-box`).
+
+**Table sets.** `--objects coffee` and `--objects charge-phone` (MolmoSpaces only) stage a
+task for two arms, as the specification describes it: the simulator's own models
+(`shared/table_sets.py`), placed relative to the table, which must have a free top of at least
+1.40 x 0.84 m. An arm on that table needs `--at`:
+
+```sh
+simulator/kitchen.sh start --scene procthor:3668 --objects coffee
+simulator/spawn.sh rebot_b601_rs --at 3.876 0.731 33
+simulator/spawn.sh so101 --at 4.466 0.951 90 --port 9091
+```
+
+MuJoCo has no snap fit, so `shared/plug_latch.py` makes the phone's: while the plug is pressed
+home it holds a weld between plug and port closed, and opens it when the pull is too strong. The
+control port's `bodies` answer has the lever's angle (`joints` of `task_coffee_machine/lever`)
+and, with `charge-phone`, whether the plug is in (`seated`).
 
 **Removal.** Ending an arm's spawn removes the robot in one recompile. The six objects
 stay where the scene staged them -- or, after an arm placed elsewhere, are back there --
@@ -275,7 +307,7 @@ Operations (all fields JSON):
 | `rtf` | `since?` (epoch s) | `rtf` (the last window's), `window_s` (10), `warn_below` (0.9), `windows`: `[[wall start, wall end, rtf], ...]` of every completed window ending at or after `since` (the last hour) |
 | `render` | `view`, `width`, `height`, `format` (`png` default, `rgb`, `depth`) | payload: PNG bytes, raw RGB (`height*width*3`), or float32 metres (`height*width`) |
 | `describe` | `robot` | joints, actuators (`position`/`velocity`), cameras (name, fovy, resolution), sites |
-| `spawn` | `robot`, `placement`, `ports` | `robot`, `token`, `prefix`, `xyz`, `yaw`, `surface_z`, `placement`, `staged`, `cleared`, `frame` (as in `robots`); the connection holds the robot until `remove` or until it closes |
+| `spawn` | `robot`, `placement`, `ports`, `at?` (`[x, y, heading in rad]`, an arm's chosen place on the worktop; also for `precheck`) | `robot`, `token`, `prefix`, `xyz`, `yaw`, `surface_z`, `placement`, `staged`, `cleared`, `frame` (as in `robots`); the connection holds the robot until `remove` or until it closes |
 | `power` | `actuator`, `on` | from a wire only: unpowers (`on` false) or re-powers one actuator of its robot -- unpowered it applies no force (gain and bias zero) until powered again, its target kept: a servo whose torque is off (the AiNex board's `bus_servo_enable_torque`) |
 | `commit`, `remove`, `precheck`, `wire`, `ctrl`, `subscribe`, `unsubscribe` | | used by `spawn.sh` and the wires (`unsubscribe` `sub` ends a stream: a lazy driver stops rendering while nobody listens); a `state` subscription (`joints`, `base`, `sites`, `imu_sites`) also gives each joint's gravity compensation force with `gravcomp: true` (`gravcomp`: `{joint: N or N m}`, MuJoCo's `qfrc_gravcomp`) |
 
@@ -335,6 +367,7 @@ underneath it:
 | --- | --- | --- |
 | myAGV | joint_state_publisher 1.15.1, robot_state_publisher 1.15.2 (the releases of the robot's own image), the vendor's modified robot_pose_ekf (built from myagv_ros `c71f3cc5`), the stock dynamic_reconfigure servers of the image_transport compressed, compressedDepth and theora plugins (1.14.0, installed on the robot image) on `/usb_cam` | the three tf (1.13.2) static_transform_publisher mounts (each recorded transform on /tf at its recorded period, frame ids as given, stamps one period ahead, as the stock program sends them, on a fixed schedule: the stock program sleeps a full period after each send, which in the wire's container ran the 10 ms `/base2laser_link` at 86-88 Hz, below its recorded rate's bounds; `_ros1_drivers.StaticTransformPublisher`), `/myagv_odometry_node` (myAGV.cpp's behaviour: 0.01 m/s MCU resolution, the yaw as the MCU's int16 of 0.01 deg, 0.1 deg yaw dead band, held command, no watchdog; /tf advertised and never sent, its sendTransform commented out), `/ydlidar_lidar_publisher` (X2L: 400 samples, ignore sector reported 0, intensities as many as ranges, the recorded 0.0; `/stop_scan` stops /scan and /point_cloud until `/start_scan`), `/usb_cam` (with its image_transport plugins, as the ROSMASTER's arm camera's below) |
 | reBot Arm B601-RS | the boot itself, `ros2 launch rebotarm_bringup bringup.launch.py model:=rs channel:=can0` (reBotArmController_ROS2 `7506dc0f`): `/reBotArmController` with Seeed's reBotArm_control_py SDK (`6415d431`, in the workspace's `third_party/`; its 500 Hz MIT loop, Pinocchio 4.1.0 kinematics and gravity) and `/robot_state_publisher` with the robot_description the launch generates; realsense2_camera_msgs of realsense-ros `9a111217` (4.58.4), built into the same workspace as Seeed's grasping guide builds the wrapper | the Intel RealSense D405 wrist camera, `/camera/camera` (realsense-ros 4.58.4 with the guide's `align_depth.enable:=true`, 640x360 at 30 Hz: colour rgb8 and the depth aligned to it, 16UC1 mm, rendered from the model's `camera_color_optical_frame`, and the depth stream `depth/image_rect_raw` rendered from its `camera_depth_optical_frame`, with their camera infos; each stream's `metadata` while it has a subscriber; `extrinsics/depth_to_color` (identity), latched; the camera's four `/tf_static` frames and no transform to the arm, as recorded; the 141 recorded parameters; `hw_reset` (streams stopped, restarted once, 6 s after the last reset, the record's estimate of the D405's re-enumeration), `device_info`, `calib_config_read`/`write` (the D400 calibration's "not applicable" error) and the `triggered_calibration` action (accepted, then aborted: on-chip calibration is not simulated); `ros2_realsense.py`); the CAN bus and the seven RobStride motors, as a drop-in `motorbridge` 0.5.6 (`sim_libs/motorbridge.py`, first on the launch's PYTHONPATH): status frames only in reply to commands, MIT fields clamped and quantised as motorbridge encodes them, mode changes that disable, set zero, no canTimeout; each motor's torque applied through the model's position actuator. The boot's `sudo ip link set can0 ...` steps configure a host CAN interface the simulation does not have, and are not run |
+| SO-101 | robot_state_publisher 3.3.4, ros2_control 4.48.1's `/controller_manager` and the ros2_controllers 4.42.1 the bringup spawns (joint_state_broadcaster, joint_trajectory_controller, gripper_controller), activated by the stock spawner | the hardware plugin `feetech_ros2_driver/FeetechHardwareInterface` (the boot's name for it; compiled into the image) on a simulated STS3215 bus (`robots/so101_bus.py`: 2400 ticks/s, acceleration register 50, 4096-tick readback, torque off when the hardware is deactivated); `/usb_cam`, the wrist camera (`ros2_usb_cam.py`: yuv422_yuy2 640x480 at 30 Hz, uncalibrated CameraInfo, `set_capture`, `set_camera_info`, the recorded parameters) |
 | AiNex | the vendor's `ros_robot_controller_node.py` and `ainex_controller.py` with its gait engine (`walking_module.so`, `kinematics.so`), `app_node.py` (`/app`: its modes, set_running, colour picker and heartbeat, with `speaker_language=English`, which picks only its voice prompts), `color_detection_node.py` (over a lab_config holding no colour name), `joystick_control.py` (`/joystick_control`: /joy to walking through its GaitManager; the Board it opens for its start button's buzzer is the board's outputs alone, `sim_libs/ainex_board_outputs.py`), imu_calib, imu_complementary_filter, the nodelet manager with image_proc/rectify, web_video_server | the controller board (bus servos 0-1000 pulses over their move time, the move time sent modulo 65536 ms and a message the SDK cannot pack sending nothing, as the SDK does; torque off unpowering a servo; each servo's id and configuration kept and read back; IMU in g, the raw reading of the robot's accelerometer as Hiwonder measured it (ros.yml accel_calibration), and deg/s, the magnetometer raw in microtesla, the reading the vendor's calibration maps to the local field; the battery once a second), `/camera`, `/joystick` (an idle receiver), `/sensor` (the user button, published while enabled) |
 | ROSMASTER X3 PLUS | the vendor's `Mcnamu_X3plus.py` driver, `base_node`, `yahboom_joy.py` (built from yahboomcar_ws.zip), robot_state_publisher 1.15.2, imu_filter_madgwick 1.2.6, robot_localization 2.7.7 EKF, joy_node 1.15.1, tf2_ros 0.7.7's static publishers, the releases of the robot's own image, `yahboomtechnology/ros-noetic:3.0.4`; from the camera boot's `usb_cam-test.launch` (the arm camera, beside the boot), web_video_server; the stock dynamic_reconfigure servers of the image_transport compressed, compressedDepth and theora plugins on `/usb_cam` | tf's (1.13.2) static_transform_publisher `/laser_link_to_laser` (on a fixed schedule, as the myAGV's above), the expansion board (`Rosmaster_Lib`: the library's int16 of value*1000 (whole mm/s and mrad/s), then the firmware's motion path -- all-zero brakes, vx/vy clamped to 0.7 m/s, mecanum mixing, 0.7 m/s wheel clamp, no yaw-hold, which the firmware applies only to commands the driver never sends -- and servo run times, clamped to 0..2000 ms as the library sends them; the magnetometer in microtesla, each component sent as the low 16 bits of int(uT * 1000), truncated toward zero, so a component outside -32.768..32.767 uT wraps by 65.536 uT, as the board's encoding does), `/ydlidar_lidar_publisher` (4ROS, `Lidar4Ros`: the geometry and timing the record derives from the SDK's fixed-size path for the recorded 20 kHz and 10 Hz -- angle_increment 2 pi / 2019, 954 cells, time_increment 5e-5 s, scan_time 0.09995 s --, one ray per node inside the angle limits (2000 nodes a turn, at whole multiples of their spacing from straight ahead: their phase is in no source), each node in cell ceil((angle - angle_min) / angle_increment), so 944 cells hold a node and the others are inf; `/point_cloud` the nodes from angle_min on, stamped by their index in that list times time_increment; `intensities` the recorded SDK default quality, 10 at each return and 0 where there is none, and 10 per `/point_cloud` point; `/stop_scan` and `/start_scan` as the myAGV's), `/camera/camera` (Astra Pro Plus colour, 16UC1 depth, IR, point clouds, TF; lazy as the driver's pipeline: started and stopped on each subscriber connect and disconnect of its image and point-cloud topics as the driver's callbacks do, and started again by every successful `toggle_<stream>` whether or not anyone subscribes, rendered and published only while running, the transforms always, on /tf; /tf_static advertised, latched, and never sent; its camera services answer with the intrinsics its streams publish, and `toggle_<stream>` stops or restarts that stream; the device's properties at the record's estimate -- 0, false for booleans, colour and IR auto exposure and the laser on --, each setter storing its value for its getter and each reset restoring 0; `set_<stream>_mirror` flips that stream's published image left-right, not the point clouds, `set_laser` false leaves no depth and no cloud points until true, and `switch_ir` takes only `left` or `right`), `/usb_cam` (the arm's wrist camera, the model camera `usb_cam` on `mono_link`: rgb8 640x480 at 30 Hz, uncalibrated CameraInfo, capture and set_camera_info services, rendered and published from the start for as long as usb_cam captures, whether or not anyone subscribes, as the recorded node publishes, so a new subscriber's first frame is the next captured one; start_capture/stop_capture start and stop the rendering with the capture; the image_transport plugins the record serves: compressed as compressed_image_transport encodes it (`rgb8; jpeg compressed bgr8` by default), theora as theora_image_transport makes it through libtheora (`wire/robots/_theora.py`; its stream header to each new subscriber), compressedDepth publishing nothing for rgb8 but its ROS_ERROR on `/rosout`; taken to be the launch's `/dev/video0` (an estimate: which device that is beside the Astra is not established)) |
 
@@ -410,6 +443,11 @@ What the simulator itself adapts, in wire behaviour:
   aborts every goal, the on-chip calibration being the device firmware's; after `hw_reset` the
   node keeps its topics, services, action and parameters while the device re-enumerates, where
   the driver destroys its device part until the device is back.
+* SO-101: the servo acceleration's unit (100 ticks/s^2 per count) and that a goal write
+  powers a servo whose torque is off are estimates (`robots/so101_bus.py`); the wrist
+  camera's mount is the robot specification's estimate (`robots_specs/so101/import.md`); an
+  accepted set of a `/usb_cam` parameter changes no picture. One uninitialised member of
+  parallel_gripper_controller is set to zero (`docker/so101/Dockerfile`).
 * reBot Arm B601-RS motors (`sim_libs/motorbridge.py`, which lists them): what no pinned
   source gives -- a RobStride's power-off back-drive damping, what a motor does before its
   first enable and between an enable and its first MIT frame, its internal PP/CSP/velocity

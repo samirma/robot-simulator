@@ -29,6 +29,12 @@ casting, so they need nothing an engine knows that the other does not:
   non-interpenetration also measured for the parts welded to the world (a fixed base),
   which make no contacts with fixed geometry; a staged object -- every body of its
   engine model -- must stand on the surface without intersecting anything.
+* **A chosen place** (`place_at`, spawn.sh `--at`): an arm stands exactly where and facing
+  as asked on the worktop, also beside the arms already there. Nothing is searched, moved
+  or cleared: the place is taken if the top face carries the arm's whole base and the trial
+  compile finds no interpenetration with the scene, its objects or an earlier robot, and
+  refused otherwise. Camera clearance is not asked for: whoever chose the place chose what
+  the cameras see from it, a neighbouring arm included.
 * **Any other placement** is a spot and heading tried in a deterministic order -- most
   clearance first; headings facing the longest run of open surface first -- until every
   applicable requirement holds:
@@ -71,6 +77,7 @@ import numpy as np
 
 import mjutil
 import robot_model
+import table_sets
 import worktop_objects
 import worktop_survey
 
@@ -571,7 +578,11 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
     if staging is not None:
         # staged anew (moved, when the scene's own objects were displaced): at their poses
         worktop_objects.Staging(staging.frame_pos, staging.yaw).place_objects(m, d)
-    own = set()
+    own, earlier = set(), set()
+    with world.lock:
+        roots = [r.prefix + r.rm.root for r in world.robots.values()]
+    for root in roots:
+        earlier |= mjutil.subtree(m, mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, root))
     if rm is not None:
         for name, q in rm.home.items():
             k = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, inst_prefix + name)
@@ -597,7 +608,9 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
             if b >= 0:
                 tops[b] = name
-    gname = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or f"geom {g}"
+    gname = lambda g: (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g)  # noqa: E731
+                       or mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+                       or f"geom {g}")
     found = []
     for c in range(d.ncon):
         con = d.contact[c]
@@ -609,9 +622,10 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
         if a != b:
             other = g2 if a else g1
             oname = gname(other)
-            if oname in support_names or (abs(con.pos[2] - surface_z) <= 0.01
+            if oname in support_names or (m.geom_bodyid[other] not in earlier
+                                          and abs(con.pos[2] - surface_z) <= 0.01
                                           and abs(con.frame[2]) > 0.9):
-                continue  # intended support contact
+                continue  # intended support contact (another robot supports nothing)
             found.append(f"{oname} by {-con.dist * 1000:.1f} mm")
         elif (b1 in staged or b2 in staged) and staged.get(b1) != staged.get(b2):
             s, other = (b1, g2) if b1 in staged else (b2, g1)
@@ -635,8 +649,9 @@ def _penetrations(world, rm, inst_prefix, xyz, yaw, support_geoms, surface_z, st
                     continue
                 oname = gname(int(o))
                 zc = (fromto[2] + fromto[5]) / 2
-                if oname in support_names or abs(zc - surface_z) <= 0.01:
-                    continue  # intended support contact
+                if oname in support_names or (m.geom_bodyid[int(o)] not in earlier
+                                              and abs(zc - surface_z) <= 0.01):
+                    continue  # intended support contact (another robot supports nothing)
                 who = f"staged {staged[m.geom_bodyid[g]]}" if m.geom_bodyid[g] in staged else gname(g)
                 found.append(f"{who} into {oname} by {-dist * 1000:.1f} mm")
     if staged:
@@ -763,11 +778,8 @@ def _place_on_spots_at(world, surfaces, ctx, rm, shape, spots, inst_prefix, fixe
     robots = set()
     for inst in list(world.robots.values()):
         robots |= world.robot_body_ids(inst)
-    fp = shape.footprint
-    support_local = _rect_points(fp.min(axis=0), fp.max(axis=0))
     static_rays = RayCaster(surfaces.model, surfaces.data,
                             _collidable(surfaces.model) & _static(surfaces.model))
-    down = np.array([0.0, 0.0, -1.0])
     reasons: dict[str, int] = {}
     first_detail: dict[str, str] = {}
 
@@ -791,16 +803,9 @@ def _place_on_spots_at(world, surfaces, ctx, rm, shape, spots, inst_prefix, fixe
     for spot in spots[:MAX_WORKTOP_SPOTS]:
         xy, z, yaw = np.asarray(spot.xy, float), float(spot.z), float(spot.yaw)
         where = f"({xy[0]:.2f}, {xy[1]:.2f})"
-        R = _rot(yaw)
         # support: the fixed top face at z under the whole base
-        support, ok = set(), True
-        for p in xy + support_local @ R.T:
-            dist, g = static_rays.cast(np.array([p[0], p[1], z + 0.05]), down)
-            if g < 0 or abs(z + 0.05 - dist - z) > LEVEL_TOL:
-                ok = False
-                break
-            support.add(g)
-        if not ok:
+        support = _supported_base(surfaces, shape, xy, yaw, z, static_rays)
+        if support is None:
             fail("support", f"footprint unsupported at {where}")
             continue
         frame_pos, frame_yaw = worktop_objects.frame_of(xy, z, yaw)
@@ -846,6 +851,50 @@ def _place_on_spots_at(world, surfaces, ctx, rm, shape, spots, inst_prefix, fixe
                   f"clearance and camera clearance ({detail or 'no candidate'})")
 
 
+def _supported_base(surfaces, shape, xy, yaw, z, rays=None):
+    """The fixed geoms whose top face at `z` carries the robot's whole base at xy/yaw, or
+    None where any of it is unsupported."""
+    rays = rays or RayCaster(surfaces.model, surfaces.data,
+                             _collidable(surfaces.model) & _static(surfaces.model))
+    fp = shape.footprint
+    support = set()
+    for p in xy + _rect_points(fp.min(axis=0), fp.max(axis=0)) @ _rot(yaw).T:
+        dist, g = rays.cast(np.array([p[0], p[1], z + 0.05]), np.array([0.0, 0.0, -1.0]))
+        if g < 0 or abs(dist - 0.05) > LEVEL_TOL:
+            return None
+        support.add(g)
+    return support
+
+
+def place_at(world, surfaces: SceneSurfaces, rm, at, inst_prefix: str) -> Placement:
+    """An arm at a chosen place on the worktop (spec §2.3 *Chosen place*): `at` is the world
+    x, y (m) of its base frame and its heading (rad), taken exactly, or `Refused`."""
+    with np.errstate(all="ignore"):
+        rid, wt = rm.robot.id, surfaces.worktop
+        if rm.robot.kind != "arm":
+            raise Refused(f"placement refused: {rid} is no arm; only an arm is given a place")
+        if wt is None:
+            raise Refused("placement refused: this scene has no worktop (" + NO_WORKTOP + ")")
+        moved = next((r.id for r in world.robots.values() if r.staging is not None), None)
+        if moved:
+            raise Refused(f"placement refused: the worktop objects stand moved around {moved} "
+                          f"and return when it leaves; give {moved} a place too")
+        x, y, yaw = (float(v) for v in at)
+        xy, z = np.array([x, y]), float(wt.z)
+        where = f"({x:.3f}, {y:.3f}), heading {math.degrees(yaw):.1f} deg"
+        shape = robot_model.shape(rm)
+        support = _supported_base(surfaces, shape, xy, yaw, z) if wt.contains((x, y)) else None
+        if support is None:
+            raise Refused(f"placement refused: {rid} does not stand wholly on the worktop "
+                          f"({wt.name}) at {where}")
+        xyz = np.array([x, y, z - shape.lo[2] + 0.0005])
+        pen = _penetrations(world, rm, inst_prefix, xyz, yaw, support, z)
+        if pen:
+            raise Refused(f"placement refused: {rid} at {where} intersects {pen[0]}")
+        return Placement(xyz, yaw, "worktop", z, tuple(sorted(support)),
+                         report=[f"worktop, chosen place {where}, z {z:.3f} on {wt.name}"])
+
+
 def stage_objects(world, surfaces: SceneSurfaces):
     """Where the scene's six worktop objects are staged (spec §2.2), whatever robots come:
     a `worktop_objects.Staging` at the first of the survey's spots where every object
@@ -854,6 +903,25 @@ def stage_objects(world, surfaces: SceneSurfaces):
     `Refused` when none of the first STAGING_SPOTS is clear. No robot takes part."""
     with np.errstate(all="ignore"):
         return _stage_objects(world, surfaces)
+
+
+def _carrying_top(m, d, frame, z: float) -> float:
+    """The height (m) objects stand at on a table set's area: the top of the fixed collision
+    geometry there, which a scene may have some millimetres off the drawn top `z` (5 mm above
+    it on procthor:3668's dining table)."""
+    fixed = np.array([(m.geom_contype[g] != 0 or m.geom_conaffinity[g] != 0)
+                      and m.body_weldid[m.geom_bodyid[g]] == 0 for g in range(m.ngeom)])
+    caster, base = RayCaster(m, d, fixed), worktop_objects.base_frame(*frame)
+    tops = []
+    for u in np.linspace(0.0, table_sets.AREA[0], 8):
+        for v in np.linspace(0.0, table_sets.AREA[1], 5):
+            start = (base @ np.array([u, v, 0.05, 1.0]))[:3]
+            dist, g = caster.cast(start, np.array([0.0, 0.0, -1.0]))
+            tops.append(start[2] - dist if g >= 0 else -np.inf)
+    if max(tops) - min(tops) > 0.002 or abs(max(tops) - z) > 0.01:
+        raise Refused(f"the worktop is not level and clear over the set's area (its top lies "
+                      f"between {min(tops):.3f} and {max(tops):.3f} m)")
+    return float(max(tops))
 
 
 def _stage_objects(world, surfaces):
@@ -865,6 +933,21 @@ def _stage_objects(world, surfaces):
     robots = set()
     for inst in list(world.robots.values()):
         robots |= world.robot_body_ids(inst)
+    if worktop_objects.TABLE:
+        frame = worktop_objects.table_frame(wt)
+        if frame is None:
+            x0, y0, x1, y1 = wt.describe()["bounds"]
+            raise Refused(f"the worktop is {x1 - x0:.2f} x {y1 - y0:.2f} m and the set needs "
+                          f"{table_sets.AREA[0]:.2f} x {table_sets.AREA[1]:.2f} m")
+        cleared = worktop_objects.plan_clear(m, d, *frame, keep=robots,
+                                             bounds=wt.describe()["bounds"])
+        top = _carrying_top(m, d, frame, wt.z)
+        frame[0][2] += top - wt.z
+        staging = worktop_objects.Staging(*frame, cleared)
+        pen = _penetrations(world, None, "", None, frame[1], (), top, staging)
+        if pen:
+            raise Refused(f"the objects do not stand clear on the worktop: {pen[0]}")
+        return staging
     first = None
     for spot in surfaces.spots()[:STAGING_SPOTS]:
         frame_pos, frame_yaw = worktop_objects.frame_of(spot.xy, spot.z, spot.yaw)
@@ -898,6 +981,10 @@ def _place(world, surfaces, rm, placement, mobile, inst_prefix, spots=None) -> P
         wt = surfaces.worktop
         if wt is None:
             raise Refused("placement refused: this scene has no worktop (" + NO_WORKTOP + ")")
+        if worktop_objects.TABLE:
+            raise Refused(f"placement refused: the objects of {worktop_objects.TABLE} stand where "
+                          "the table has them, not around an arm: choose an arm's place with "
+                          "--at X Y DEG")
         if ctx.robot_worktop:
             raise Refused(f"placement refused: the worktop already holds "
                           f"{', '.join(ctx.robot_worktop)}")

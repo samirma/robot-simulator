@@ -97,5 +97,6 @@ assembled from other robots.
 | --- | --- | --- | --- |
 | `myagv` | myAGV | `mobile_base` | [`myagv.md`](myagv.md) |
 | `rebot_b601_rs` | reBot Arm B601-RS | `arm` | [`rebot_b601_rs.md`](rebot_b601_rs.md) |
+| `so101` | SO-101 | `arm` | [`so101.md`](so101.md) |
 | `ainex` | AiNex | `humanoid` | [`ainex.md`](ainex.md) |
 | `rosmaster_x3_plus` | ROSMASTER X3 PLUS | `mobile_manipulator` | [`rosmaster_x3_plus.md`](rosmaster_x3_plus.md) |

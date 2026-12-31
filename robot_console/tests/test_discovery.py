@@ -221,7 +221,7 @@ def test_ros2_action_type_from_listed_hidden_send_goal_service(fake):
             select_target(g, robot, None)
 
 
-# ------------------------------------------------------------------ namespaces (rebot_b601_rs only)
+# ------------------------------------------------------------------ namespaces (the arms only)
 
 def test_namespace_default_preferred(fake):
     """The bringup's arm_namespace default is "rebotarm": an omitted namespace selects it when present."""
@@ -241,8 +241,9 @@ def test_namespace_single_discovered_target(fake):
     assert t.wire("/tf") == "/tf" and t.wire("/robot_description") == "/robot_description"
 
 
-def test_namespace_several_targets_need_explicit_selection(fake):
-    p = load("rebot_b601_rs")
+@pytest.mark.parametrize("pid", ["rebot_b601_rs", "so101"])
+def test_namespace_several_targets_need_explicit_selection(fake, pid):
+    p = load(pid)
     g = graph_of(fake, merge(wire_spec(p, namespace="arm1"), wire_spec(p, namespace="arm2")))
     with pytest.raises(SelectionError) as e:
         select_target(g, None, None)
@@ -250,6 +251,19 @@ def test_namespace_several_targets_need_explicit_selection(fake):
     with pytest.raises(SelectionError):
         select_target(g, p, None)
     assert select_target(g, p, "arm1").namespace == "arm1"
+
+
+def test_so101_default_and_single_namespaced_target(fake):
+    """The SO-101's documented default is no namespace: it is selected when present; a single namespaced arm is
+    selected too, with its controller and robot_description names under it and /tf global."""
+    p = load("so101")
+    g = graph_of(fake, merge(wire_spec(p), wire_spec(p, namespace="arm2")))
+    assert select_target(g, None, None).namespace == ""
+    assert select_target(g, p, "arm2").namespace == "arm2"
+    t = select_target(graph_of(fake, wire_spec(p, namespace="arm1")), None, None)
+    assert (t.profile.id, t.namespace) == ("so101", "arm1")
+    assert t.wire("/joint_states") == "/arm1/joint_states" and t.wire("/tf") == "/tf"
+    assert t.wire("/robot_description") == "/arm1/robot_description"
 
 
 def ns_camera_arm(model_feedback=True):
