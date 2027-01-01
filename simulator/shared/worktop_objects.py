@@ -169,12 +169,11 @@ TASK_SETS = {
             "mayonnaise": _lightwheel("mayonnaise", "Mayonnaise003", 0.45),
         }},
     },
-    # RoboCasa's PackDessert: "Put the marshmallow in the box that contains the chicken
-    # drumstick."
+    # RoboCasa's PackDessert
     "marshmallow-box": {
         "poses": {
             "drumstick_box": (0.31, -0.17, 0.0),
-            "drumstick": (0.31, -0.200, math.pi / 2),    # along the box's far long wall
+            "drumstick": (0.31, -0.184, math.pi / 2),    # along the box's far long wall
             "marshmallow": (0.28, 0.02, 0.0),
             "empty_box": (0.31, 0.20, 0.0),
         },
