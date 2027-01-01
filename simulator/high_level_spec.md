@@ -298,7 +298,7 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
   | Set | Adapted from | Task |
   | --- | --- | --- |
   | `mustard-scale` | `WeighIngredients` | Put the mustard bottle upright on the digital scale. |
-  | `marshmallow-box` | `PackDessert` | Put the marshmallow in the box that contains the chicken drumstick. |
+  | `marshmallow-box` | `PackDessert` | Put the marshmallow in the box that holds the chicken drumstick. Then move the chicken drumstick from that box to the empty box. |
 
   | Set | Object | Model | Mass |
   | --- | --- | --- | --- |
@@ -318,6 +318,10 @@ spawn.sh <id> [--placement worktop|floor] [--sim-port <p>] [--port <p>]
     the drumstick's whole outline lies over the box's inner floor (the box is there at most
     10 mm above the surface), and it is free of interpenetration deeper than 1 mm. Every
     other object of the set stands on the surface itself.
+  * As staged and once at rest, the drumstick lies along the long wall of drumstick_box that
+    is farther from empty_box, flat: no part of it is more than 50 mm above the surface.
+    Between it and that wall 18 to 22 mm are free, and between it and the opposite wall at
+    least 44 mm: room for the marshmallow, 29 mm wide, and 15 mm to spare.
   * drumstick_box, see-through in its model, is opaque in the staged copy, because a depth
     camera does not see it otherwise; the model's files are unchanged.
   * Loose scene objects are cleared within 0.90 m of the frame's origin instead of 0.55 m:
@@ -489,9 +493,9 @@ in this document means these.
   and clear; an arm in a scene that started without them placed alone, no object added
   or cleared; and both searches' bounds (§2.2, §2.3). Verify each task set: its objects, their
   masses and the opaque copy; the drumstick refused where its outline is not wholly over its
-  box's floor; the refusals of an unknown set, of a set on the other engine and of a scene
-  with no worktop or no clear spot for the set; and that without `--objects` the six objects
-  and their scene are unchanged.
+  box's floor, its height and its room to the box's two long walls; the refusals of an
+  unknown set, of a set on the other engine and of a scene with no worktop or no clear spot
+  for the set; and that without `--objects` the six objects and their scene are unchanged.
 * **Reference parity** — on each engine's default scene the staging spot is where the
   reference project's own code stands its arm, run from a checkout of it: xy and surface
   height within 1 µm, heading within 1e-9 rad; the six worktop objects at the reference's

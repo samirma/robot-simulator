@@ -170,3 +170,44 @@ def test_an_object_inside_another_has_to_be_over_its_floor(monkeypatch, pose):
     monkeypatch.setitem(wo.TASK_SETS, name, {**task, "poses": {**task["poses"], "drumstick": pose}})
     with pytest.raises(placement.Refused, match="4 worktop objects"):
         staged(name)
+
+
+def along_its_box(world):
+    """Of the drumstick in its box: the free distance (m) to the long wall farther from
+    empty_box and to the one nearer to it, and its highest point above the box's underside."""
+    m, d = world.model, world.data
+    bodies = wo.staged_bodies(m)
+    box = m.body(wo.BODIES["drumstick_box"]).id
+    turn, origin = d.xmat[box].reshape(3, 3), d.xpos[box]
+
+    def colliders(name):
+        """{geom: its corners in the box's frame, whose x is along the long walls}"""
+        out = {}
+        for g in range(m.ngeom):
+            if bodies.get(int(m.geom_bodyid[g])) == name and m.geom_contype[g]:
+                k = m.geom_dataid[g]
+                v = m.mesh_vert[m.mesh_vertadr[k]:][:m.mesh_vertnum[k]].astype(float)
+                out[g] = (v @ d.geom_xmat[g].reshape(3, 3).T + d.geom_xpos[g] - origin) @ turn
+        return out
+
+    drumstick = colliders("drumstick")
+    empty = ((d.body(wo.BODIES["empty_box"]).xpos - origin) @ turn)[1]
+    room = {"far": [], "near": []}
+    for g, corners in colliders("drumstick_box").items():
+        across = corners[:, 1] * np.sign(empty)
+        if np.abs(across).min() > 0.05:     # a long wall's: the floor reaches further in
+            room["near" if across[0] > 0 else "far"] += [
+                mujoco.mj_geomDistance(m, d, h, g, 1.0, None) for h in drumstick]
+    return min(room["far"]), min(room["near"]), max(c[:, 2].max() for c in drumstick.values())
+
+
+@needs_models
+def test_the_drumstick_lies_flat_with_room_to_both_long_walls():
+    world, _ = staged("marshmallow-box")
+    for moment, seconds in (("as staged", 0), ("at rest", 5)):
+        mujoco.mj_step(world.model, world.data, round(seconds / world.model.opt.timestep))
+        mujoco.mj_forward(world.model, world.data)
+        far, near, height = along_its_box(world)
+        assert 0.018 <= far <= 0.022, (moment, far)
+        assert near >= 0.044, (moment, near)
+        assert height <= 0.050, (moment, height)
