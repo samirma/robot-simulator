@@ -4,10 +4,12 @@ Deterministic; standard library only. See robots_specs/rebot_b601_rs/import.md f
 and the source line of every figure below.
 """
 import math
-import struct
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _slices import cell_points, even_directions, farthest, triangles, vertices  # noqa: E402
 
 FOLDER = Path(__file__).resolve().parents[2] / "rebot_b601_rs"
 URDF = FOLDER / "ReBot_Arm_RS.urdf"
@@ -203,41 +205,15 @@ def add_geom(body, cls, rel, pos=None, quat=None, material=None):
     ET.SubElement(body, "geom", g)
 
 
-def slice_points(rel, xyz, q, axis, lo, hi):
-    """The points spanning the hull of an STL mesh between two planes across a link axis: the
-    farthest one in each of FOLD_DIRECTIONS even directions, in the link frame."""
-    data = (FOLDER / rel).read_bytes()
-    n = struct.unpack_from("<I", data, 80)[0]
-    t, q = floats(xyz), q or (1.0, 0.0, 0.0, 0.0)
-    points = set()
-    for k in range(n):
-        v = struct.unpack_from("<9f", data, 84 + 50 * k + 12)
-        tri = [[a + b for a, b in zip(quat_rotate(q, v[i:i + 3]), t)] for i in (0, 3, 6)]
-        for a, b in zip(tri, tri[1:] + tri[:1]):
-            if lo <= a[axis] <= hi:
-                points.add(tuple(a))
-            for cut in (lo, hi):
-                if (a[axis] - cut) * (b[axis] - cut) < 0:
-                    s = (cut - a[axis]) / (b[axis] - a[axis])
-                    points.add(tuple(x + s * (y - x) for x, y in zip(a, b)))
-    kept = []
-    for i in range(FOLD_DIRECTIONS):
-        z = 1 - (2 * i + 1) / FOLD_DIRECTIONS
-        r, turn = math.sqrt(1 - z * z), i * math.pi * (3 - math.sqrt(5))
-        d = (r * math.cos(turn), r * math.sin(turn), z)
-        far = max(sorted(points), key=lambda p: sum(x * y for x, y in zip(p, d)))
-        if far not in kept:
-            kept.append(far)
-    return kept
-
-
 def add_fold_slices(body, lname, rel, xyz, q):
     """The link's FOLD_SLICES, which touch nothing but what `<contact>` pairs them with."""
     axis, cuts = FOLD_SLICES[lname]
-    for k, (lo, hi) in enumerate(zip(cuts, cuts[1:])):
+    t, q = floats(xyz), q or (1.0, 0.0, 0.0, 0.0)
+    tris = triangles(FOLDER / rel, lambda v: [a + b for a, b in zip(quat_rotate(q, v), t)])
+    for k, span in enumerate(zip(cuts, cuts[1:])):
         name = f"{lname}_slice{k}"
-        ET.SubElement(asset, "mesh", name=name, vertex="  ".join(
-            " ".join(f"{c:.5f}" for c in p) for p in slice_points(rel, xyz, q, axis, lo, hi)))
+        ET.SubElement(asset, "mesh", name=name, vertex=vertices(
+            farthest(cell_points(tris, {axis: span}), even_directions(FOLD_DIRECTIONS))))
         ET.SubElement(body, "geom", {"class": "collision", "name": name, "mesh": name,
                                      "contype": "0", "conaffinity": "0"})
 

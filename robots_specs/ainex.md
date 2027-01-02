@@ -39,6 +39,14 @@
 * **Documentation:** <https://docs.hiwonder.com/projects/AiNex/en/raspberry-pi5-version/>
   ("AiNex v1.0 documentation"; the cited pages, chapters 1 and 5, are archived copies pinned by
   sha256 in `ros.yml` sources)
+* **Hands:** each hand has two fixed fingers and one moving between them, with the room between
+  them that the meshes have. A hand closes on a stick 23 mm thick, 0.54 m long and 128 g lying
+  across it and holds it under both engines' kitchen physics, whichever way its weight pulls. Over
+  10 s standing and over a walk of 0.5 m the stick moves less than 3 mm and turns less than 2°
+  in the closed hand where it lies in the bend of the fingers, and less than 10 mm and 10° where
+  it is gripped nearer their tips. The moving finger stops where its side plate meets the hand's
+  fixed link: closed at 0.61 rad (negative on the right hand, positive on the left), open at
+  1.44 rad the other way.
 
 Preserve the official humanoid joints and meshes. The interface description must
 cover walking and its stop, head control, action-group playback and camera streams.

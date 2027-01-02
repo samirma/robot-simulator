@@ -53,8 +53,9 @@ described below). Its rules are:
 3. Each URDF `<inertial>` as `<inertial pos mass fullinertia>` (values copied).
 4. Each URDF visual mesh as a visual geom (`group 2`, no contact) with its URDF material
    colour; each URDF collision mesh as a collision geom (`group 3`; MuJoCo collides the
-   mesh's convex hull). Mesh `file`s are `meshes/<link>.STL` relative to the robot folder.
-5. Adaptations 1–8 below.
+   mesh's convex hull), the hands' in pieces (adaptation 9). Mesh `file`s are
+   `meshes/<link>.STL` relative to the robot folder.
+5. Adaptations 1–9 below.
 6. Validation: `mujoco.MjModel.from_xml_path("robots_specs/ainex/model.xml")` (MuJoCo
    3.14.0) loads it (29 bodies, 25 joints incl. the freejoint, 24 actuators, 1 camera,
    1 site). In a wrapper adding only a floor plane, starting from keyframe `home` with
@@ -124,6 +125,24 @@ described below). Its rules are:
    table). MuJoCo has no joint velocity limit, so the URDF's 100 rad/s is not enforced; the
    servo speed in the vendor code, 0.2 s per 60° (5.24 rad/s, table below), is far below it
    and is not enforced either: the wire's command durations pace the targets.
+
+9. **The hands' collision.** `*_el_yaw_link` is the forearm, the gripper's servo and the two
+   fixed fingers in one mesh, `*_gripper_link` the moving finger. The convex hull of the first
+   fills the room between the fingers, and nothing could be held there. In `model.xml` each of
+   the two meshes is cut into cells of its link's frame (the generator's `HAND`), and each
+   cell's part collides as its own hull: wrist, servo, palm plate, side plates with their lips,
+   knuckle and fingers. Every point of the meshes is inside a piece or at most 1 mm from one.
+   Their contact (class `hand`, all estimates) has the other meshes' friction figures, resists
+   turning with the torsional one (`condim 4`) and is stiff against the servo's force
+   (`solref` 0.004, `solimp` 0.99 0.999 0.001, `priority` 1). Without the first, a stick gripped
+   at the finger tips turns and falls under the kitchens' solver options; without the second,
+   it creeps out of the closed hand.
+   The joint keeps the URDF's ±2.09 rad, at whose ends the finger would stand inside the
+   forearm, and MuJoCo lets the two links of a joint pass through each other. A limit on a
+   tendon along the joint (`*_hand_stops`) stops the finger where its side plate meets the
+   other link's mesh: closed, at 0.61 rad, the lip of the fixed side plate; open, at 1.44 rad,
+   the forearm's side. Before that the meshes only graze each other, by less than 0.5 mm: the
+   finger a fixed one from 0.47 rad on, and its hub the servo from about 1.1 rad on.
 
 ## robot_description versus the model
 
@@ -308,19 +327,21 @@ figures:
   against the URDF axes is in no source (`ros.yml` `model.joint_directions`). The controller
   mirrors every left/right pair while the URDF's elbow-pitch axes make the mirror image of an
   angle the same angle, so one elbow pitch is flipped: the right one, as for the shoulder
-  pitch (an estimate; 0.1 rad at the init pose). The grippers are taken as the URDF's.
+  pitch (an estimate; 0.1 rad at the init pose). The grippers are taken as the URDF's, on which
+  the right hand closes towards negative angles and the left towards positive ones.
 * **Contact figures of the model.** No source gives the robot's real friction or contact
   stiffness; the vendor's Gazebo setup (`gazebo.xacro`, not used for the model) gives
   `mu1`/`mu2` 0.2 for `body_link` and every arm, leg and head link, and 1.5 with `kp` 100000,
   `kd` 100, `maxVel` 1, `minDepth` 0.001 for the two `*_ank_roll_link` feet
   ([gazebo.xacro#L76-L257](https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_simulations/ainex_description/urdf/gazebo.xacro#L76-L257)).
   The model's figures, all estimates:
-  * every URDF collision mesh: `condim 3`, friction 1.0 sliding, 0.005 torsional, 0.0001
-    rolling, MuJoCo's defaults. The sliding 1.0 conflicts with the vendor's Gazebo 0.2 for
-    the non-foot links and is kept: MuJoCo uses the larger of two touching geoms' frictions,
-    so against a scene surface at MuJoCo's default 1 a robot value of 0.2 would change
-    nothing, and the Gazebo figure is a simulation setting, not a hardware measurement; with
-    `condim 3` the torsional and rolling values are not used.
+  * every URDF collision mesh: `condim 3` (the hands' pieces: adaptation 9), friction 1.0
+    sliding, 0.005 torsional, 0.0001 rolling, MuJoCo's defaults. The sliding 1.0 conflicts
+    with the vendor's Gazebo 0.2 for the non-foot links and is kept: MuJoCo uses the larger
+    of two touching geoms' frictions, so against a scene surface at MuJoCo's default 1 a
+    robot value of 0.2 would change nothing, and the Gazebo figure is a simulation setting,
+    not a hardware measurement; with `condim 3` the torsional and rolling values are not
+    used.
   * the soles (adaptation 2): sliding 1.5, the vendor's Gazebo foot value; torsional 0.02
     (m), so that a standing sole resists turning about its normal over its 13.5 × 7.6 cm
     patch, of which no source gives a figure (the Gazebo setup has none); rolling 0.0001,

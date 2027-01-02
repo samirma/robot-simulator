@@ -1358,3 +1358,76 @@ def test_rebot_link5_stops_at_link2():
     folded = _self_contacts(model, data, joint3=0.13, joint4=-0.65)
     assert ("link2", "link5") in folded, folded
     assert ("link2", "link5") not in _self_contacts(model, data, joint3=1.2, joint4=-0.65)
+
+
+#: the AiNex's right hand on the URDF's axis: closed and open (rad); the left hand is its mirror
+AINEX_HAND = {"closed": -0.61, "open": 1.44}
+
+
+@pytest.mark.parametrize("side, sign", [("r", 1), ("l", -1)])
+def test_ainex_finger_stops_at_the_hands_own_angles(side, sign):
+    """Driven to the ends of the joint's range, the moving finger stops at the hand's own angles
+    (ainex.md, Hands; import.md, adaptation 9), and leaves them again."""
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "ainex" / "model.xml"))
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, model.key("home").id)
+    model.opt.gravity[:] = 0
+    for command, stop in ((-2.09, "closed"), (2.09, "open"), (-2.09, "closed")):
+        data.ctrl[model.actuator(f"{side}_gripper").id] = sign * command
+        mujoco.mj_step(model, data, nstep=round(2.0 / model.opt.timestep))
+        angle = data.joint(f"{side}_gripper").qpos[0]
+        assert sign * angle == pytest.approx(AINEX_HAND[stop], abs=0.01), (side, stop)
+
+
+@pytest.mark.parametrize("link", ["r_el_yaw_link", "r_gripper_link", "l_el_yaw_link",
+                                  "l_gripper_link"])
+def test_ainex_hand_pieces_follow_the_mesh(link):
+    """No point of a hand's mesh is more than 1 mm outside its collision pieces, and the room
+    between the fingers is outside all of them (import.md, adaptation 9)."""
+    import mujoco
+    spatial = pytest.importorskip("scipy.spatial")
+
+    model = mujoco.MjModel.from_xml_path(str(SPECS / "ainex" / "model.xml"))
+    points = {}
+    for g in range(model.ngeom):
+        if model.geom_bodyid[g] == model.body(link).id:
+            i, R = model.geom_dataid[g], np.zeros(9)
+            mujoco.mju_quat2Mat(R, model.geom_quat[g])
+            v = model.mesh_vert[model.mesh_vertadr[i]:][:model.mesh_vertnum[i]]
+            points[g] = v @ R.reshape(3, 3).T + model.geom_pos[g]
+    solid = [g for g in points if model.geom_contype[g]]
+    (drawn,) = set(points) - set(solid)
+    hulls = [spatial.ConvexHull(points[g]).equations for g in solid]
+
+    def outside(p):
+        return np.min([(p @ h[:, :3].T + h[:, 3]).max(axis=1) for h in hulls], axis=0)
+
+    assert outside(points[drawn]).max() < 0.001
+    if link.endswith("el_yaw_link"):
+        # where a 23 mm stick lies across the hand
+        side = -1 if link.startswith("r_") else 1
+        x, a = np.meshgrid(np.linspace(-0.03, 0.03, 31), np.linspace(0, 2 * np.pi, 24))
+        ring = np.stack([x, side * 0.1257 + 0.0115 * np.cos(a), -0.0169 + 0.0115 * np.sin(a)], -1)
+        assert outside(ring.reshape(-1, 3)).min() > -0.0005
+
+
+def test_ainex_action_groups_move_the_hands_as_they_say():
+    """The estimated groups that pick up open a hand, close it and keep it closed until the init
+    pose; every other gripper angle opens the hand to let go."""
+    doc = yaml.safe_load((SPECS / "ainex" / "action_groups.yml").read_text())
+    picks_up = {"move_up", "crawl_left", "crawl_right"}
+    seen = set()
+    for name, group in doc["groups"].items():
+        for joint, sign in (("r_gripper", 1), ("l_gripper", -1)):
+            angles = [sign * f["offsets_rad"][joint] for f in group["frames"]
+                      if joint in f["offsets_rad"]]
+            if not angles:
+                continue
+            seen.add(name)
+            assert all(AINEX_HAND["closed"] <= a <= AINEX_HAND["open"] for a in angles), name
+            closing = [a < 0 for a in angles]
+            assert closing == ([False, True, True, True] if name in picks_up
+                               else [False] * len(angles)), (name, joint, angles)
+    assert picks_up < seen

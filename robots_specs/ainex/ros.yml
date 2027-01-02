@@ -362,7 +362,9 @@ model:
       basis: estimate
       notes: >-
         ESTIMATE: no source shows which way a gripper servo turns; the init pose holds both at
-        0. Taken as the URDF's.
+        0. Taken as the URDF's, on which the meshes show what an angle does: the right hand
+        closes towards negative angles and opens towards positive ones, the left the other way
+        round; 0 is between the two.
 
 nodes:
   - {name: /camera, package: usb_cam, executable: usb_cam_node, source: https://github.com/Hiwonder/ainex/blob/e8fe2a816797cf83054135160df5a82ec3596a69/src/ainex_peripherals/launch/usb_cam.launch#L8-L16}

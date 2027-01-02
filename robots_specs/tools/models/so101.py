@@ -4,12 +4,16 @@ Kinematics (joint origins, names, limits) follow the boot robot_description
 (robots_specs/so101/boot/robot_description.urdf); everything else is copied from the official MJCF.
 """
 import math
-import struct
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation as Rot
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _slices import box_directions, cell_points, even_directions, farthest, triangles, \
+    vertices  # noqa: E402
 
 F = Path(__file__).resolve().parents[2] / "so101"
 OFFICIAL = F / "so101_new_calib.xml"
@@ -65,28 +69,12 @@ def quat_wxyz(rpy):
 
 def slice_points(stem, pos, quat, axis, lo, hi):
     """The points spanning the hull of a mesh between two planes across an axis of its body."""
-    data = (F / "assets" / f"{stem}.stl").read_bytes()
-    n = struct.unpack_from("<I", data, 80)[0]
-    tri = np.frombuffer(data, np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("c", "<u2")]), n,
-                        84)["v"].astype(float)
     w, x, y, z = quat
-    tri = Rot.from_quat([x, y, z, w]).apply(tri.reshape(-1, 3)).reshape(-1, 3, 3) + pos
-    a, b = tri.reshape(-1, 3), np.roll(tri, -1, axis=1).reshape(-1, 3)
-    points = [a[(a[:, axis] >= lo) & (a[:, axis] <= hi)]]
-    for cut in (lo, hi):
-        across = (a[:, axis] - cut) * (b[:, axis] - cut) < 0
-        p, q = a[across], b[across]
-        points.append(p + ((cut - p[:, axis]) / (q[:, axis] - p[:, axis]))[:, None] * (q - p))
-    points = np.unique(np.round(np.vstack(points), 5), axis=0)
-    i = np.arange(FINGER_DIRECTIONS)
-    h = 1 - (2 * i + 1) / FINGER_DIRECTIONS
-    r, turn = np.sqrt(1 - h * h), i * math.pi * (3 - math.sqrt(5))
-    d = np.column_stack([r * np.cos(turn), r * np.sin(turn), h])
-    # and the corners of the slice
-    d = np.vstack([d, [[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)],
-                   *([[s if k == j else e for k in range(3)] for s in (-1, 1)]
-                     for j in range(3) for e in (-0.05, 0.05))])
-    return points[np.unique(np.argmax(points @ d.T, axis=0))]
+    turn = Rot.from_quat([x, y, z, w]).as_matrix()
+    points = cell_points(triangles(F / "assets" / f"{stem}.stl", lambda v: turn @ v + pos),
+                         {axis: (lo, hi)})
+    return sorted(farthest({tuple(round(c, 5) for c in p) for p in points},
+                           even_directions(FINGER_DIRECTIONS) + box_directions()))
 
 
 def finger_slices(root):
@@ -103,9 +91,8 @@ def finger_slices(root):
         for k, (lo, hi) in enumerate(zip(cuts, cuts[1:])):
             lo += 3e-5            # not the face of the step itself, which the next pad ends in
             name = f"{body.get('name')}_slice{k}"
-            ET.SubElement(root.find("asset"), "mesh", name=name, vertex="  ".join(
-                " ".join(f"{c:.5f}" for c in p)
-                for p in slice_points(stem, pos, quat, axis, lo, hi)))
+            ET.SubElement(root.find("asset"), "mesh", name=name, vertex=vertices(
+                slice_points(stem, pos, quat, axis, lo, hi)))
             body.insert(at + k, ET.Element("geom", {"class": "finger", "name": name,
                                                     "mesh": name}))
 

@@ -6,7 +6,8 @@ Rules (import.md, "Conversion steps"): every URDF link a body at its joint origi
 revolute joint a hinge with the URDF axis, limits and dynamics, every visual mesh a visual geom and
 every collision mesh a collision geom at its URDF origin, every URDF inertial as
 `fullinertia`. Added (documented adaptations): freejoint on base_link, sole boxes under
-each foot, position actuators, the head camera, the IMU site and the `home` keyframe.
+each foot, the hands' collision in pieces and their stops, position actuators, the head camera,
+the IMU site and the `home` keyframe.
 """
 import math
 import sys
@@ -14,6 +15,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _slices import box_directions, cell_points, even_directions, farthest, triangles, \
+    vertices  # noqa: E402
 
 R = Path(__file__).resolve().parents[2] / "ainex"
 urdf = ET.parse(R / "ainex.urdf").getroot()
@@ -86,6 +91,39 @@ SOLE = {"r_ank_roll_link": (0.02965, -0.01395), "l_ank_roll_link": (0.02965, 0.0
 SOLE_HALF = (0.06755, 0.038, 0.002)
 SOLE_Z = -0.0231 + 0.002
 
+# The hands (import.md, adaptation 9): cells of the two meshes of the right hand, each a convex
+# piece of its own, {piece: {axis: (low, high)}} in the link frame, m. The left hand's meshes are
+# the right's mirrored in y.
+OPEN_END = 1.0                                         # beyond the mesh on that side
+HAND = {
+    "el_yaw_link": {
+        "wrist": {1: (-0.034, OPEN_END)},
+        "servo": {0: (-0.016, 0.016), 1: (-0.0985, -0.034), 2: (-OPEN_END, -0.0037)},
+        "palm": {1: (-0.1223, -0.034), 2: (-0.0037, OPEN_END)},
+        "side_a": {0: (-OPEN_END, -0.017), 1: (-0.077, -0.034), 2: (-OPEN_END, -0.002)},
+        "side_b": {0: (0.017, OPEN_END), 1: (-0.077, -0.034), 2: (-OPEN_END, -0.002)},
+        "rim_a": {0: (-OPEN_END, -0.017), 1: (-0.0925, -0.077), 2: (-OPEN_END, -0.002)},
+        "rim_b": {0: (0.017, OPEN_END), 1: (-0.0925, -0.077), 2: (-OPEN_END, -0.002)},
+        "lip_a": {0: (-OPEN_END, -0.017), 1: (-0.1223, -0.0925), 2: (-OPEN_END, -0.002)},
+        "lip_b": {0: (0.017, OPEN_END), 1: (-0.1223, -0.0925), 2: (-OPEN_END, -0.002)},
+        "knuckle": {1: (-0.1272, -0.1223)},
+        "finger_a": {0: (-OPEN_END, 0), 1: (-OPEN_END, -0.1272)},
+        "finger_b": {0: (0, OPEN_END), 1: (-OPEN_END, -0.1272)},
+    },
+    "gripper_link": {
+        "hub_a": {0: (-OPEN_END, -0.02), 1: (-0.0105, OPEN_END)},
+        "hub_b": {0: (-0.02, OPEN_END), 1: (-0.0105, OPEN_END)},
+        "side_a": {0: (-OPEN_END, -0.038), 1: (-0.0305, -0.0105)},
+        "side_b": {0: (-0.0003, OPEN_END), 1: (-0.0305, -0.0105)},
+        "palm": {1: (-0.0305, -0.0105), 2: (-OPEN_END, -0.0143)},
+        "finger": {1: (-OPEN_END, -0.0305)},
+    },
+}
+# the gripper joint's angles, right hand, at which the moving finger's side plate meets the fixed
+# one's lip (closed) and the forearm's side (open) (rad)
+HAND_STOPS = (-0.61, 1.44)
+HAND_DIRECTIONS = even_directions(100) + box_directions()
+
 # Camera: frame "camera" (usb_cam camera_frame_id). URDF camera_link sits on body_link at
 # xyz (0.0430140359, 0, 0.1523561209); the camera is in the head, so it is mounted on
 # head_tilt_link at the pose that coincides with camera_link when head_pan = head_tilt = 0.
@@ -109,6 +147,10 @@ col = ET.SubElement(dcls, "default", {"class": "collision"})
 # contact figures are estimates (import.md, Estimates, "Contact figures of the model"): MuJoCo's
 # default friction here; the sole's sliding 1.5 is the vendor's Gazebo foot value
 ET.SubElement(col, "geom", group="3", condim="3", friction="1.0 0.005 0.0001")
+# a hand's contact resists turning and is stiff against its servo's force (adaptation 9)
+hand = ET.SubElement(col, "default", {"class": "hand"})
+ET.SubElement(hand, "geom", type="mesh", condim="4", solref="0.004 1",
+              solimp="0.99 0.999 0.001", priority="1")
 sole = ET.SubElement(dcls, "default", {"class": "sole"})
 ET.SubElement(sole, "geom", type="box", group="3", condim="4", friction="1.5 0.02 0.0001",
               priority="1", solref="0.004 1")
@@ -137,6 +179,19 @@ ET.SubElement(root, "freejoint", name="root")
 order = []
 
 
+def hand_pieces(lname, body):
+    """The collision of a hand's link: the pieces of HAND, in place of its mesh's hull."""
+    mirror = -1 if lname.startswith("l_") else 1
+    tris = triangles(R / "meshes" / f"{lname}.STL")
+    for piece, cell in HAND[lname[2:]].items():
+        cell = {a: tuple(sorted(mirror * v for v in span)) if a == 1 else span
+                for a, span in cell.items()}
+        name = f"{lname}_{piece}"
+        ET.SubElement(asset, "mesh", name=name,
+                      vertex=vertices(farthest(cell_points(tris, cell), HAND_DIRECTIONS)))
+        ET.SubElement(body, "geom", {"class": "hand", "name": name, "mesh": name})
+
+
 def emit(lname, body):
     l = links[lname]
     inertial = l.find("inertial")
@@ -149,6 +204,9 @@ def emit(lname, body):
             attrs["quat"] = fl(rpy_quat(*rpy))
         ET.SubElement(body, "inertial", attrs)
     for kind in ("visual", "collision"):
+        if kind == "collision" and lname[2:] in HAND:
+            hand_pieces(lname, body)
+            continue
         for part in l.findall(kind):
             m = part.find("geometry/mesh")
             if m is None:
@@ -211,6 +269,14 @@ for a, b in (("r_hip_yaw_link", "r_hip_pitch_link"), ("l_hip_yaw_link", "l_hip_p
              ("r_knee_link", "r_ank_roll_link"), ("l_knee_link", "l_ank_roll_link")):
     ET.SubElement(contact, "exclude", body1=a, body2=b)
 
+# MuJoCo lets the two links of a joint pass through each other: a limit at the angles where they
+# meet stops the hands, and leaves the joint the URDF's range
+tendon = ET.SubElement(mj, "tendon")
+for side, stops in (("r", HAND_STOPS), ("l", [-a for a in reversed(HAND_STOPS)])):
+    stop = ET.SubElement(tendon, "fixed", name=f"{side}_hand_stops", range=fl(stops),
+                         solreflimit="0.004 1")
+    ET.SubElement(stop, "joint", joint=f"{side}_gripper", coef="1")
+
 act = ET.SubElement(mj, "actuator")
 for jn, rng in order:
     ET.SubElement(act, "position", {"name": jn, "joint": jn, "class": servo_class(jn),
@@ -234,8 +300,8 @@ header = """<!--
   DERIVED MuJoCo model of the Hiwonder AiNex - NOT manufacturer-provided.
   Converted from robots_specs/ainex/ainex.urdf (expansion of the official xacro in
   https://github.com/Hiwonder/ainex @ e8fe2a816797cf83054135160df5a82ec3596a69).
-  Adaptations and estimates (freejoint, foot soles, servo actuators, head camera, IMU site,
-  home keyframe) are listed in import.md. Meshes: robots_specs/tools/fetch_meshes.py.
+  Adaptations and estimates (freejoint, foot soles, the hands' collision and stops, servo
+  actuators, head camera, IMU site, home keyframe) are listed in import.md. Meshes: robots_specs/tools/fetch_meshes.py.
 -->
 """
 (R / "model.xml").write_text(header + body + "\n")
