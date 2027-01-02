@@ -31,6 +31,7 @@ The evaluator also checks, requirement by requirement, that the code:
 * has no duplicate files and no duplicate, redundant or unused code;
 * has unit tests for boundary cases and failure paths;
 * is left cleaner than it was found.
+* checking to the KISS (Keep It Simple, Stupid) and DRY (Don’t Repeat Yourself) principles
 
 ## When to ask user
 
